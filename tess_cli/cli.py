@@ -12,54 +12,55 @@ warnings.filterwarnings("ignore", message=".*google.generativeai.*")
 # Add project root to path
 sys.path.append(os.path.dirname(os.path.dirname(__file__)))
 
-from .core.terminal_ui import (
-    print_banner, boot_sequence, print_provider_info, print_ready, get_prompt,
-    print_thinking, clear_thinking, print_tess_action, print_error, 
-    print_warning, print_success, print_info, print_goodbye, print_help, 
-    print_greeting, print_fact_learned, print_stats_dashboard, console
-)
+logger = logging.getLogger("Main")
 
-from .core.user_profile import UserProfile
-from .core.profile_manager import ProfileManager
-from .core.orchestrator import process_action
-from .core.logger import setup_logger
-from .core.executor import Executor
-from .core.config import Config
-from .core.security import SecurityEngine
 
-# Components
-from .core.app_launcher import AppLauncher
-from .core.system_controller import SystemController
-from .core.desktop_vision import DesktopVisionController
-from .core.dom_controller import DOMController
-from .core.file_manager import FileManager
-from .core.knowledge_base import KnowledgeBase
-from .core.planner import Planner
-from .core.web_browser import WebBrowser
-from .core.task_registry import TaskRegistry
-from .core.whatsapp_client import WhatsAppClient
-from .core.youtube_client import YouTubeClient
-from .core.voice_client import VoiceClient
-from .core.organizer import Organizer
-from .core.google_client import GoogleClient
-from .core.coding_engine import CodingEngine
-from .core.coding_agent import CodingAgent
-from .core.command_indexer import CommandIndexer
-from .core.researcher import Researcher
-from .core.librarian import Librarian
-from .core.scheduler import TessScheduler
-from .core.guardian import Guardian
-from .core.sandbox import Sandbox
-from .core.ralph_loop import RalphOrchestrator
-from .core.terminal_visibility import TerminalVisibilityController
-
-# Skills
-from .skills.project_director import ProjectDirector
-from .skills.sysadmin import SysAdminSkill
-from .skills.pdf_skill import PDFSkill
-from .skills.presentation_skill import PresentationSkill
-
-logger = setup_logger("Main")
+def _load_cli_dependencies():
+    """Lazy-load heavy TESS components and skills so `--help` starts instantly."""
+    global logger
+    from .core.logger import setup_logger
+    logger = setup_logger("Main")
+    from .core.terminal_ui import (
+        print_banner, boot_sequence, print_provider_info, print_ready, get_prompt,
+        print_thinking, clear_thinking, print_tess_action, print_error,
+        print_warning, print_success, print_info, print_goodbye, print_help,
+        print_greeting, print_fact_learned, print_stats_dashboard, console
+    )
+    from .core.user_profile import UserProfile
+    from .core.profile_manager import ProfileManager
+    from .core.orchestrator import process_action
+    from .core.executor import Executor
+    from .core.config import Config
+    from .core.security import SecurityEngine
+    from .core.app_launcher import AppLauncher
+    from .core.system_controller import SystemController
+    from .core.desktop_vision import DesktopVisionController
+    from .core.dom_controller import DOMController
+    from .core.file_manager import FileManager
+    from .core.knowledge_base import KnowledgeBase
+    from .core.planner import Planner
+    from .core.web_browser import WebBrowser
+    from .core.task_registry import TaskRegistry
+    from .core.whatsapp_client import WhatsAppClient
+    from .core.youtube_client import YouTubeClient
+    from .core.voice_client import VoiceClient
+    from .core.organizer import Organizer
+    from .core.google_client import GoogleClient
+    from .core.coding_engine import CodingEngine
+    from .core.coding_agent import CodingAgent
+    from .core.command_indexer import CommandIndexer
+    from .core.researcher import Researcher
+    from .core.librarian import Librarian
+    from .core.scheduler import TessScheduler
+    from .core.guardian import Guardian
+    from .core.sandbox import Sandbox
+    from .core.ralph_loop import RalphOrchestrator
+    from .core.terminal_visibility import TerminalVisibilityController
+    from .skills.project_director import ProjectDirector
+    from .skills.sysadmin import SysAdminSkill
+    from .skills.pdf_skill import PDFSkill
+    from .skills.presentation_skill import PresentationSkill
+    globals().update(locals())
 
 def start_telegram_bot(profiles, components, screencast=None):
     """Runs the Telegram Bot in a separate thread — completely silent."""
@@ -208,6 +209,7 @@ def main():
 
     # ── subcommand: tess build [path] (Ralph autonomous builder) ─────────────
     if len(sys.argv) > 1 and sys.argv[1].lower() == "build":
+        _load_cli_dependencies()
         target_dir = sys.argv[2] if len(sys.argv) > 2 else "."
         print_banner()
         print_info(f"Initializing TESS Ralph Builder in {target_dir}")
@@ -234,6 +236,7 @@ def main():
 
     # ── subcommand: tess eval ─────────────────────────────────────────────────
     if len(sys.argv) > 1 and sys.argv[1].lower() == "eval":
+        _load_cli_dependencies()
         print_banner()
         print_info("Running TESS regression eval harness...")
         try:
@@ -247,6 +250,7 @@ def main():
 
     # ── subcommand: tess code [path] — separate coding agent (Claude Code style) ──
     if len(sys.argv) > 1 and sys.argv[1].lower() in ["code", "coding"]:
+        _load_cli_dependencies()
         target_dir = sys.argv[2] if len(sys.argv) > 2 and os.path.isdir(sys.argv[2]) else "."
         print_banner()
         print_info("TESS Coding Agent — type your task, 'exit' to quit.")
@@ -270,6 +274,7 @@ def main():
 def _run_general_assistant():
 
     """The original full-featured general assistant loop (tess chat)."""
+    _load_cli_dependencies()
     print_banner()
 
     # Core Initialization
