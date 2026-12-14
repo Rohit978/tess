@@ -37,8 +37,12 @@
 - [x] Enforce `SecurityEngine` centrally in `ActionDispatcher.dispatch`, expand patterns/paths + `classify_risk`, enforce `edit_file` workspace boundary, block non-TTY auto-approve in `Executor(safe_mode=True)`
 - [x] Isolate test `~/.tess` side effects (`TESS_HOME`/`USERPROFILE`) & add 15 new regression tests (**61 passed** in `pytest -v --tb=short` from repo root)
 
-## Phase 1B: Memory Unification (Pending User Approval)
-- Present unified `MemoryStore` (SQLite `$TESS_HOME/memory.db`) plan to user before editing memory modules.
+## Phase 1B: Memory Unification & Startup Perf (Completed on `tess/phase-1-stabilize`)
+- [x] Added unified SQLite `MemoryStore` (`tess_cli/core/memory_store.py`: `facts`, `episodes`, `documents` + FTS5/LIKE search) under `$TESS_HOME/memory.db`
+- [x] Wired `KnowledgeBase`, `UserProfile`, and `MemoryCentricCore` facades to `MemoryStore` with idempotent legacy JSON migration
+- [x] Hardened `Librarian` (`is_excluded_path`) to respect `.gitignore`, skip secrets (`.env`, `token*.json`, `credentials.json`, `*.key`), and work when ChromaDB is unavailable
+- [x] Lazy-loaded heavy CLI imports in `tess_cli/cli.py` so `python -m tess_cli --help` exits 0 fast
+- [x] Added `tests/test_memory_store.py` (**65 passed** in `pytest -v --tb=short` from repo root)
 
 ## Phase 2: Agent Core (Planned)
 - Plan → call tool → observe → verify → repeat loop
