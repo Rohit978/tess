@@ -14,9 +14,10 @@ class MemoryCentricCore:
     Acts as the massive memory system working in tandem with the tiny reasoning core.
     """
     def __init__(self, user_id: str = "default"):
+        from .memory_store import MemoryStore, resolve_tess_home
         self.user_id = user_id
-        self.tess_dir = os.path.join(os.path.expanduser("~"), ".tess")
-        os.makedirs(self.tess_dir, exist_ok=True)
+        self.tess_dir = resolve_tess_home()
+        self.memory_store = MemoryStore(db_path=os.path.join(self.tess_dir, "memory.db"))
         
         self.memory_file = os.path.join(self.tess_dir, f"memory_centric_{user_id}.json")
         self.data = {
@@ -25,6 +26,8 @@ class MemoryCentricCore:
             "episodic_memory": []      # Short log of recent successful query -> action chains
         }
         self.load()
+        if self.data.get("structured_memory"):
+            self.memory_store.import_legacy_memory_centric(self.memory_file, user_id=self.user_id)
 
     def load(self):
         if os.path.exists(self.memory_file):
@@ -47,10 +50,14 @@ class MemoryCentricCore:
 
     def store_fact(self, key: str, value: Any):
         self.data["structured_memory"][key] = value
+        self.memory_store.upsert_fact(self.user_id, str(key), str(value), source="memory_centric")
         self.save()
 
     def get_fact(self, key: str, default: Any = None) -> Any:
-        return self.data["structured_memory"].get(key, default)
+        if key in self.data["structured_memory"]:
+            return self.data["structured_memory"][key]
+        val = self.memory_store.get_fact(self.user_id, str(key))
+        return val if val is not None else default
 
 
 class ProceduralLearner:

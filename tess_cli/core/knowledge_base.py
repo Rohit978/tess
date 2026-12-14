@@ -18,24 +18,23 @@ except Exception:
 
 class KnowledgeBase:
     """
-    Manages long-term memory using ChromaDB.
-    Gracefully degrades if ChromaDB is unavailable (e.g. Python 3.14).
+    Manages long-term memory using unified MemoryStore (SQLite/FTS5)
+    with optional ChromaDB semantic vector search when available.
     """
     
-    def __init__(self, db_path="vector_db"):
-        self.available = CHROMADB_AVAILABLE
+    def __init__(self, db_path=None, use_chroma=True):
+        from .memory_store import MemoryStore, resolve_tess_home
+        self.memory_store = MemoryStore()
+        if db_path is None:
+            db_path = os.path.join(resolve_tess_home(), "vector_db")
+
+        self.available = bool(use_chroma and CHROMADB_AVAILABLE)
         self.collection = None
         self.embedding_fn = None
         self.fallback_engine = None
         
         if not self.available:
-            logger.warning("ChromaDB unavailable — switching to JSON Fallback (MemoryEngine).")
-            # Fallback to simple JSON memory
-            try:
-                from .memory_engine import MemoryEngine
-                self.fallback_engine = MemoryEngine()
-            except Exception as e:
-                logger.error(f"Fallback MemoryEngine init failed: {e}")
+            logger.info("Using unified SQLite MemoryStore (ChromaDB disabled or unavailable).")
             return
         
         try:
@@ -46,12 +45,8 @@ class KnowledgeBase:
                 embedding_function=self.embedding_fn
             )
         except Exception as e:
-            logger.error(f"ChromaDB init failed: {e}. Switching to Fallback.")
+            logger.error(f"ChromaDB init failed: {e}. Using unified SQLite MemoryStore.")
             self.available = False
-            try:
-                from .memory_engine import MemoryEngine
-                self.fallback_engine = MemoryEngine()
-            except: pass
         
     def _chunk_text(self, text, max_chars=1000, overlap=100):
         """Splits text into chunks of max_chars with overlap."""
@@ -136,43 +131,52 @@ class KnowledgeBase:
             except Exception as e:
                 logger.error(f"Search error: {e}")
         
-        # Fallback
+        # Unified SQLite FTS5 / LIKE search
+        docs = self.memory_store.search_documents(query, limit=n_results)
+        if docs:
+            output = ""
+            for doc in docs:
+                source = doc.get("source", "memory")
+                output += f"\n--- [Source: {source}] ---\n{doc.get('content', '')}\n"
+            return output
+
         if self.fallback_engine:
              return "\n".join(self.fallback_engine.retrieve_context(query, limit=n_results))
              
-        return "Memory search unavailable."
+        return "No matching knowledge found."
 
     def get_stats(self):
         """Returns statistics about the knowledge base."""
         stats = []
-        if self.available:
+        ms_stats = self.memory_store.get_stats()
+        stats.append(
+            f"Unified Memory: {ms_stats['facts']} facts, "
+            f"{ms_stats['episodes']} episodes, {ms_stats['documents']} docs"
+        )
+        if self.available and self.collection is not None:
             try:
                 count = self.collection.count()
                 stats.append(f"Vector DB: {count} chunks")
-            except: pass
-        if self.fallback_engine:
-             stats.append(f"JSON Memory: {len(self.fallback_engine.memories)} entries")
-             
-        return "\n".join(stats) if stats else "Memory disabled."
+            except Exception:
+                pass
+        return "\n".join(stats)
 
     def store_memory(self, text, metadata=None):
-        """Stores a conversation snippet or fact into the vector DB."""
-        # Try JSON first for reliable simple memory
-        if self.fallback_engine:
-            self.fallback_engine.store_memory(text, metadata)
-            
-        # Try Vector DB for semantic search
-        if self.available:  
+        """Stores a conversation snippet or fact into MemoryStore and optional ChromaDB."""
+        import time
+        meta = metadata or {"type": "conversation", "timestamp": "unknown"}
+        doc_id = f"mem_{int(time.time()*1000)}"
+        source = str(meta.get("source") or meta.get("type") or "memory")
+        self.memory_store.upsert_document(doc_id, text, source=source, metadata=meta)
+
+        if meta.get("type") in ("session_summary", "episode", "distilled_summary"):
+            self.memory_store.add_episode(str(meta.get("user_id") or "default"), text, metadata=meta)
+
+        if self.available and self.collection is not None:
             try:
-                if not metadata:
-                    metadata = {"type": "conversation", "timestamp": "unknown"}
-                    
-                import time
-                doc_id = f"mem_{int(time.time()*1000)}"
-                
                 self.collection.add(
                     documents=[text],
-                    metadatas=[metadata],
+                    metadatas=[meta],
                     ids=[doc_id]
                 )
             except Exception as e:

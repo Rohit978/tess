@@ -41,11 +41,13 @@ class UserProfile:
     }
 
     def __init__(self, track_session=True):
-        tess_home = os.environ.get("TESS_HOME") or os.path.join(os.path.expanduser("~"), ".tess")
-        self.PROFILE_DIR = tess_home
+        from .memory_store import MemoryStore, resolve_tess_home
+        self.PROFILE_DIR = resolve_tess_home()
         self.PROFILE_PATH = os.path.join(self.PROFILE_DIR, "user_profile.json")
-        os.makedirs(self.PROFILE_DIR, exist_ok=True)
+        self.memory_store = MemoryStore(db_path=os.path.join(self.PROFILE_DIR, "memory.db"))
         self.data = self._load()
+        if self.data.get("facts"):
+            self.memory_store.import_legacy_user_profile(self.PROFILE_PATH, user_id="default")
         if track_session:
             self._update_session()
 
@@ -122,6 +124,7 @@ class UserProfile:
             "learned": datetime.now().strftime("%Y-%m-%d %H:%M"),
             "source": source
         })
+        self.memory_store.upsert_fact("default", None, fact_text, source=source)
         self.save()
         logger.info(f"Learned fact: {fact_text}")
         return True
