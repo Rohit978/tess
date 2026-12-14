@@ -12,7 +12,7 @@ setup(
         "groq>=0.4.0",
         "google-generativeai>=0.3.0",
         "chromadb>=0.4.22",
-        "numpy<2.0.0", # Pin to avoid Pydantic/Chroma issues
+        "numpy>=1.26.4",  # Use 2.x for Python 3.13 wheel support
         "pydantic>=2.0.0",
         "python-dotenv>=1.0.0",
         "requests>=2.31.0",

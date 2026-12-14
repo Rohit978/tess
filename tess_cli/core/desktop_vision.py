@@ -21,8 +21,12 @@ class DesktopVisionController:
         self.snapshot_dir = os.path.join(os.getcwd(), "data", "screenshots")
         os.makedirs(self.snapshot_dir, exist_ok=True)
         self._hidden_windows = {}
-        self._user32 = ctypes.windll.user32
-        self._kernel32 = ctypes.windll.kernel32
+        try:
+            self._user32 = ctypes.windll.user32
+            self._kernel32 = ctypes.windll.kernel32
+        except (AttributeError, OSError, NameError):
+            self._user32 = None
+            self._kernel32 = None
         self._SW_HIDE = 0
         self._SW_SHOW = 5
         self._SW_RESTORE = 9
@@ -90,14 +94,15 @@ class DesktopVisionController:
         return "Visible apps:\n" + "\n".join(lines)
 
     def active_app(self):
+        if not self._user32:
+            return "Error: Windows OS perception functions are only supported on native Windows."
         try:
-            user32 = ctypes.windll.user32
-            hwnd = user32.GetForegroundWindow()
+            hwnd = self._user32.GetForegroundWindow()
             if not hwnd:
                 return "No active foreground window found."
-            length = user32.GetWindowTextLengthW(hwnd) + 1
+            length = self._user32.GetWindowTextLengthW(hwnd) + 1
             buffer = ctypes.create_unicode_buffer(length)
-            user32.GetWindowTextW(hwnd, buffer, length)
+            self._user32.GetWindowTextW(hwnd, buffer, length)
             title = buffer.value.strip()
             return f"Active app window: {title}" if title else "Active window has no title."
         except Exception as e:
@@ -158,6 +163,8 @@ class DesktopVisionController:
             return f"Hotkey failed: {e}"
 
     def _window_title(self, hwnd):
+        if not self._user32:
+            return ""
         length = self._user32.GetWindowTextLengthW(hwnd)
         if length <= 0:
             return ""
@@ -172,6 +179,8 @@ class DesktopVisionController:
             return ""
 
     def _enum_windows(self):
+        if not self._user32:
+            return []
         windows = []
         enum_proc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
 
@@ -239,6 +248,8 @@ class DesktopVisionController:
         return " ".join(s.split())
 
     def _hide_window_with_verify(self, hwnd):
+        if not self._user32:
+            return False, "invalid_window"
         if not self._user32.IsWindow(hwnd):
             return False, "invalid_window"
         self._user32.ShowWindow(hwnd, self._SW_HIDE)
@@ -263,12 +274,16 @@ class DesktopVisionController:
         return False, "still_visible"
 
     def _get_exstyle(self, hwnd):
+        if not self._user32:
+            return None
         try:
             return int(self._user32.GetWindowLongW(hwnd, self._GWL_EXSTYLE))
         except Exception:
             return None
 
     def _set_exstyle(self, hwnd, exstyle):
+        if not self._user32:
+            return False
         try:
             self._user32.SetWindowLongW(hwnd, self._GWL_EXSTYLE, int(exstyle))
             self._user32.SetWindowPos(
@@ -298,6 +313,8 @@ class DesktopVisionController:
         self._set_exstyle(hwnd, original_exstyle)
 
     def hide_app(self, query=None, pid=None):
+        if not self._user32:
+            return "Error: Hiding windows is only supported on native Windows."
         targets = []
         if pid is not None:
             targets = self._windows_by_pid(pid)
@@ -345,6 +362,8 @@ class DesktopVisionController:
         return "App window visibility updated:\n" + "\n".join(lines)
 
     def show_app(self, query=None, pid=None):
+        if not self._user32:
+            return "Error: Restoring app windows is only supported on native Windows."
         if not self._hidden_windows:
             return "No hidden app windows to restore."
 

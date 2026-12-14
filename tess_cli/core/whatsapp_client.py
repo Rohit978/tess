@@ -91,6 +91,7 @@ class WhatsAppClient:
         self.stop_event = threading.Event()
         self._monitor_thread = None
         self._page = None
+        self._is_launched = False
 
     # --- Thread-safe properties ---
     @property
@@ -102,6 +103,16 @@ class WhatsAppClient:
     def page(self, value):
         with self._state_lock:
             self._page = value
+
+    @property
+    def is_launched(self):
+        with self._state_lock:
+            return self._is_launched
+
+    @is_launched.setter
+    def is_launched(self, value):
+        with self._state_lock:
+            self._is_launched = value
 
     @property
     def active_contact(self):
@@ -145,7 +156,7 @@ class WhatsAppClient:
 
         # Wait up to 10 s for Playwright to bootstrap
         for _ in range(20):
-            if self.page and not self.page.is_closed():
+            if self.is_launched:
                 break
             _wait(0.5)
 
@@ -523,6 +534,7 @@ class WhatsAppClient:
 
                 self.page = browser.pages[0] if browser.pages else browser.new_page()
                 page = self.page
+                self.is_launched = True
                 print(f"  {C.DIM}🌐 Navigating to WhatsApp Web…{C.R}")
                 page.goto("https://web.whatsapp.com", timeout=60000)
 
@@ -691,8 +703,10 @@ IMPORTANT: Output ONLY the message text. No JSON, no quotes, no labels.
                         _wait(5)
 
                 logger.info("Stopping WhatsApp Monitor…")
+                self.is_launched = False
                 browser.close()
 
             except Exception as e:
+                self.is_launched = False
                 logger.error(f"WhatsApp Fatal Error: {e}")
                 self.brain.update_history("system", f"WhatsApp Monitor failed: {e}")

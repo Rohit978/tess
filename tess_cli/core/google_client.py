@@ -139,18 +139,68 @@ class GoogleClient:
             for event in events:
                 start = event['start'].get('dateTime', event['start'].get('date'))
                 summary = event['summary']
-                output.append(f"- {start}: {summary}")
+                event_id = event.get('id', 'N/A')
+                output.append(f"- {start}: {summary} (ID: {event_id})")
                 
             return "\n".join(output)
         except Exception as e:
             logger.error(f"Calendar List Failed: {e}")
             return f"Error listing events: {e}"
 
-    def create_event(self, summary, start_time_str):
-        # NOTE: Parsing natural language time is complex. 
-        # For v1, we assume start_time_str is reasonably standard or we use a parser.
-        # This is a stub for stricter implementation.
+    def create_event(self, summary, start_time_str, duration_minutes=60):
+        """Create a new Google Calendar event."""
         if not self.calendar_service and not self.authenticate():
             return "Error: Authentication failed."
             
-        return "Creating events via API requires strict datetime formats. Feature pending update."
+        try:
+            import datetime
+            # Robust datetime parsing
+            try:
+                from dateutil import parser
+                start_dt = parser.parse(start_time_str)
+            except ImportError:
+                # Fallback parsing
+                try:
+                    start_dt = datetime.datetime.fromisoformat(start_time_str.replace('Z', '+00:00'))
+                except ValueError:
+                    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M"):
+                        try:
+                            start_dt = datetime.datetime.strptime(start_time_str, fmt)
+                            break
+                        except ValueError:
+                            continue
+                    else:
+                        return f"Error: Could not parse datetime string '{start_time_str}'. Use ISO format (YYYY-MM-DDTHH:MM:SS)."
+
+            if start_dt.tzinfo is None:
+                start_dt = start_dt.replace(tzinfo=datetime.timezone.utc)
+                
+            end_dt = start_dt + datetime.timedelta(minutes=duration_minutes)
+            
+            event_body = {
+                'summary': summary,
+                'start': {'dateTime': start_dt.isoformat(), 'timeZone': 'UTC'},
+                'end': {'dateTime': end_dt.isoformat(), 'timeZone': 'UTC'},
+            }
+            
+            event = self.calendar_service.events().insert(calendarId='primary', body=event_body).execute()
+            return f"Event created: {event.get('htmlLink')} (ID: {event.get('id')})"
+            
+        except Exception as e:
+            logger.error(f"Calendar Create Event Failed: {e}")
+            return f"Error creating event: {e}"
+
+    def delete_event(self, event_id):
+        """Delete a Google Calendar event by ID."""
+        if not self.calendar_service and not self.authenticate():
+            return "Error: Authentication failed."
+            
+        if not event_id:
+            return "Error: No event_id provided for deletion."
+            
+        try:
+            self.calendar_service.events().delete(calendarId='primary', eventId=event_id).execute()
+            return f"Event {event_id} deleted successfully."
+        except Exception as e:
+            logger.error(f"Calendar Delete Event Failed: {e}")
+            return f"Error deleting event: {e}"

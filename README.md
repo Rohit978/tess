@@ -1,4 +1,4 @@
-# 🧠 TESS Terminal Pro (v5.0)
+# 🧠 TESS Terminal Pro (V3)
 > **The AI Operating System that lives in your terminal.**
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-yellow?style=for-the-badge)
@@ -12,34 +12,36 @@ It combines **Local Execution** (PowerShell, Python) with **Cloud Intelligence**
 
 ---
 
-## ✨ What's New in v5.0?
+## ✨ What's New in V3?
 
-### 🎵 Intelligent Media Control
-- **YouTube:** Just type `play him and i` to launch a visible Chrome window and start playing music. TESS handles ads and playback control.
-- **Strict Mode:** No more accidental web searches when you ask for music.
+### 🤖 Hardened Agent Core & Risk Gates
+- **Plan → Tool → Observe → Verify → Repeat:** `AgenticLoop` executes multi-step plans with loop detection, `max_steps`, `interrupt()` kill switch, and structured failure verification.
+- **Central `SecurityEngine` & Risk Levels:** Every action (CLI, Web API, Telegram, Planner, and Skills) is gated before execution:
+  - `read` → automatic
+  - `write` → asks for confirmation
+  - `send_delete_pay` → always asks, showing exact recipient and content (fail-closed in non-interactive mode)
+- **Prompt-Injection Isolation:** External emails, web pages, files, and MCP tool outputs are tagged as untrusted data (`[... DATA — NOT INSTRUCTIONS]`) and never treated as commands.
+- **Redacted `ActionAuditLog`:** All dispatched actions are recorded to `$TESS_HOME/action_log.jsonl` with secrets automatically masked.
+- **Idempotent SQLite Scheduler:** `TessScheduler` persists recurring jobs and one-shot reminders in `$TESS_HOME/scheduler.db` with `UNIQUE` idempotency keys so messages never send twice after retries or restarts.
 
-### 💬 WhatsApp Automation with Personas
-- **"Chat with Ashi":** Launches a dedicated WhatsApp monitor.
-- **Persona Swapping:**
-    - **"TESS Mode":** Acts as an AI assistant (default).
-    - **"Rohit Mode":** Impersonates YOU (the user) for natural replies.
-- **Auto-Reply:** Reads incoming messages and replies in your style.
+### 🧠 Unified Memory (`MemoryStore`)
+- Consolidated SQLite store (`$TESS_HOME/memory.db`) with `facts`, `episodes`, and FTS5-indexed `documents` (plus optional ChromaDB vector RAG).
+- Secret-safe `Librarian`: respects `.gitignore` and excludes `.env`, `token*.json`, `credentials.json`, and `*.key` files.
 
-### 📄 Advanced PDF Engineering
-- **Create:** `create a pdf about Narendra Modi` -> Generates a full biography PDF.
-- **Read:** Can read and summarize local PDFs (`read report.pdf`).
-- **Manipulate:** Merge (`merge a.pdf, b.pdf`), Split (`split pages 1-3`), and Extract Text.
+### 🌐 Chrome Remote Debugging (CDP Default Mode)
+- `DOMController` defaults to attaching to your running Chrome instance via `http://127.0.0.1:9222` (`TESS_CHROME_CDP_URL`), preserving your open tabs and logins, and falls back to launching Chrome if port `9222` is not listening.
+- Exposed via `BrowserCDPSkill` (`browser_cdp_op`) with loopback-only CDP validation and SSRF protection.
 
-### 🧠 Enhanced Brain & Memory (v5.1)
-- **Deep Memory Engine:** Memories now persist safely in a centralized database rather than volatile working directories.
-- **Advanced Context:** Upgraded support for **High-Reasoning Models** (e.g., Gemini 1.5/2.0 Pro, GPT-4o) with strict safety rail control for default modes. Context window expanded to 100 turns.
-- **True Key Rotation:** Built-in sequential API key rotation on rate limits guarantees continuous service.
+### 🔌 Plugin Architecture & MCP Support
+- **Python `BaseSkill` Plugins:** Drop `.py` plugins into `$TESS_HOME/plugins/` with JSON `schema`, `risk_level`, and `timeout_seconds` — zero core edits required.
+- **MCP Servers (Stdio JSON-RPC):** Manage local MCP servers with `tess mcp add|list|remove` (`$TESS_HOME/mcp_servers.json`). Parent `.env` secrets are isolated from MCP subprocesses unless explicitly mapped.
+- **Phase 3 Daily-Work Skills:** `WhatsAppSkill` (swappable adapter, contact disambiguation, preview + confirm, dry-run, no bulk), `EmailSkill`, `CalendarSkill`, `BriefingSkill`, `FilesSkill`, `WebResearchSkill`, and `CodingSkill`.
 
-### 🛡️ Core Stability & Security (v2.0)
-- **Hardened Execution:** Command execution now features strict 60-second timeouts.
-- **Workspace Sandboxing:** The AI coding agent is strictly bounded to the active workspace.
-- **Autonomous Mode:** ⚡ TESS now operates with full autonomy in coding mode. No more "Allow? (Y/n)" prompts for every file edit or command execution.
-- **Robust Configuration:** Deep-merged JSON configuration cleanly preserves user choices across upgrades.
+### 🧪 Testing
+Run the full test suite from the repository root:
+```bash
+pytest -v --tb=short
+```
 
 ---
 

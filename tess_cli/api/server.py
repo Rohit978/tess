@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import uvicorn
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -109,6 +109,306 @@ class SessionState:
 
 
 sessions: dict[str, SessionState] = {}
+
+
+class ConnectionManager:
+    def __init__(self):
+        self.active_connections: list[WebSocket] = []
+
+    async def connect(self, websocket: WebSocket):
+        await websocket.accept()
+        self.active_connections.append(websocket)
+
+    def disconnect(self, websocket: WebSocket):
+        if websocket in self.active_connections:
+            self.active_connections.remove(websocket)
+
+    async def broadcast(self, message: dict):
+        for connection in self.active_connections:
+            try:
+                await connection.send_json(message)
+            except Exception:
+                pass
+
+manager = ConnectionManager()
+pending_requests: dict[str, asyncio.Future] = {}
+
+def run_async_sync(coro):
+    if server_event_loop:
+        future = asyncio.run_coroutine_threadsafe(coro, server_event_loop)
+        return future.result()
+    else:
+        return asyncio.run(coro)
+
+async def execute_browser_operation(payload: dict, timeout: float = 15.0) -> dict:
+    if not manager.active_connections:
+        return {"status": "error", "message": "No browser connected."}
+    
+    import uuid
+    req_id = str(uuid.uuid4())
+    loop = asyncio.get_running_loop()
+    future = loop.create_future()
+    pending_requests[req_id] = future
+    
+    payload["req_id"] = req_id
+    await manager.broadcast(payload)
+    
+    try:
+        result = await asyncio.wait_for(future, timeout=timeout)
+        return result
+    except asyncio.TimeoutError:
+        return {"status": "error", "message": "Browser operation timed out."}
+    finally:
+        pending_requests.pop(req_id, None)
+
+@app.websocket("/api/ws")
+async def websocket_endpoint(websocket: WebSocket):
+    await manager.connect(websocket)
+    try:
+        while True:
+            data = await websocket.receive_text()
+            try:
+                msg = json.loads(data)
+                req_id = msg.get("req_id")
+                if req_id and req_id in pending_requests:
+                    future = pending_requests[req_id]
+                    if not future.done():
+                        future.set_result(msg)
+            except Exception as e:
+                print(f"Error parsing ws message: {e}")
+    except WebSocketDisconnect:
+        manager.disconnect(websocket)
+
+class BrowserDOMController:
+    """
+    Substitutes the standard DOMController when a custom browser portal is active.
+    Executes actions inside the active Electron Webview.
+    """
+    def open(self, url=None, headless=False, browser_name="edge"):
+        if url:
+            run_async_sync(execute_browser_operation({"action": "navigate", "url": url}))
+            return f"Browser navigated to {url}"
+        return "Browser session active."
+
+    def navigate(self, url, browser_name="edge", headless=False):
+        if not url:
+            return "Provide a URL for navigation."
+        run_async_sync(execute_browser_operation({"action": "navigate", "url": url}))
+        return f"Browser navigated to {url}"
+
+    def click(self, selector):
+        if not selector:
+            return "Provide a selector for click."
+        js_code = f"""
+        (() => {{
+            const selector = {json.dumps(selector)};
+            let el = null;
+            if (selector.startsWith('xpath=')) {{
+                const xp = selector.substring(6);
+                el = document.evaluate(xp, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+            }} else if (selector.startsWith('text=')) {{
+                const txt = selector.substring(5);
+                el = Array.from(document.querySelectorAll('*')).find(e => e.innerText === txt || e.textContent === txt);
+            }} else {{
+                const cleanSel = selector.startsWith('css=') ? selector.substring(4) : selector;
+                el = document.querySelector(cleanSel);
+            }}
+            if (el) {{
+                el.click();
+                return "clicked";
+            }}
+            throw new Error("Element not found: " + selector);
+        }})()
+        """
+        res = run_async_sync(execute_browser_operation({"action": "execute_js", "code": js_code}))
+        if res.get("status") == "success":
+            return f"Clicked selector: {selector}"
+        else:
+            raise RuntimeError(res.get("error", "Click failed"))
+
+    def type(self, selector, text, clear_first=False):
+        if not selector:
+            return "Provide a selector for typing."
+        js_code = f"""
+        (() => {{
+            const selector = {json.dumps(selector)};
+            const text = {json.dumps(text)};
+            const clear = {json.dumps(clear_first)};
+            let el = null;
+            if (selector.startsWith('xpath=')) {{
+                const xp = selector.substring(6);
+                el = document.evaluate(xp, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+            }} else if (selector.startsWith('text=')) {{
+                const txt = selector.substring(5);
+                el = Array.from(document.querySelectorAll('*')).find(e => e.innerText === txt || e.textContent === txt);
+            }} else {{
+                const cleanSel = selector.startsWith('css=') ? selector.substring(4) : selector;
+                el = document.querySelector(cleanSel);
+            }}
+            if (el) {{
+                el.focus();
+                if (clear) {{
+                    if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {{
+                        el.value = '';
+                    }} else if (el.isContentEditable) {{
+                        el.innerText = '';
+                    }}
+                }}
+                if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {{
+                    el.value = clear ? text : el.value + text;
+                }} else if (el.isContentEditable) {{
+                    if (clear) el.innerText = text;
+                    else el.innerText += text;
+                }}
+                el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+                el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+                return "typed";
+            }}
+            throw new Error("Element not found: " + selector);
+        }})()
+        """
+        res = run_async_sync(execute_browser_operation({"action": "execute_js", "code": js_code}))
+        if res.get("status") == "success":
+            return f"Typed into selector: {selector}"
+        else:
+            raise RuntimeError(res.get("error", "Typing failed"))
+
+    def press(self, key):
+        js_code = f"""
+        (() => {{
+            const active = document.activeElement || document.body;
+            active.dispatchEvent(new KeyboardEvent('keydown', {{ key: {json.dumps(key)}, bubbles: true }}));
+            active.dispatchEvent(new KeyboardEvent('keypress', {{ key: {json.dumps(key)}, bubbles: true }}));
+            active.dispatchEvent(new KeyboardEvent('keyup', {{ key: {json.dumps(key)}, bubbles: true }}));
+            return "pressed";
+        }})()
+        """
+        res = run_async_sync(execute_browser_operation({"action": "execute_js", "code": js_code}))
+        return f"Pressed key: {key}"
+
+    def wait_for(self, selector, state="visible", timeout=10000):
+        js_code = f"""
+        new Promise((resolve, reject) => {{
+            const selector = {json.dumps(selector)};
+            const timeout = {int(timeout)};
+            const start = Date.now();
+            
+            const check = () => {{
+                let el = null;
+                if (selector.startsWith('xpath=')) {{
+                    const xp = selector.substring(6);
+                    el = document.evaluate(xp, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+                }} else if (selector.startsWith('text=')) {{
+                    const txt = selector.substring(5);
+                    el = Array.from(document.querySelectorAll('*')).find(e => e.innerText === txt || e.textContent === txt);
+                }} else {{
+                    const cleanSel = selector.startsWith('css=') ? selector.substring(4) : selector;
+                    el = document.querySelector(cleanSel);
+                }}
+                
+                if (el) {{
+                    resolve("visible");
+                }} else if (Date.now() - start > timeout) {{
+                    reject(new Error("Timeout waiting for selector: " + selector));
+                }} else {{
+                    setTimeout(check, 250);
+                }}
+            }};
+            check();
+        }})
+        """
+        res = run_async_sync(execute_browser_operation({"action": "execute_js", "code": js_code}, timeout=float(timeout)/1000.0 + 3.0))
+        if res.get("status") == "success":
+            return f"Waited for selector: {selector}"
+        else:
+            raise RuntimeError(res.get("error", "Wait failed"))
+
+    def extract_text(self, selector=None, max_chars=2000):
+        js_code = f"""
+        (() => {{
+            const selector = {json.dumps(selector)};
+            let el = document.body;
+            if (selector) {{
+                if (selector.startsWith('xpath=')) {{
+                    el = document.evaluate(selector.substring(6), document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+                }} else if (selector.startsWith('text=')) {{
+                    el = Array.from(document.querySelectorAll('*')).find(e => e.innerText === selector.substring(5));
+                }} else {{
+                    el = document.querySelector(selector.startsWith('css=') ? selector.substring(4) : selector);
+                }}
+            }}
+            return el ? el.innerText : '';
+        }})()
+        """
+        res = run_async_sync(execute_browser_operation({"action": "execute_js", "code": js_code}))
+        if res.get("status") == "success":
+            return str(res.get("result", ""))[:int(max_chars)]
+        return ""
+
+    def get_html(self, selector=None, max_chars=3000):
+        js_code = f"""
+        (() => {{
+            const selector = {json.dumps(selector)};
+            let el = document.body;
+            if (selector) {{
+                if (selector.startsWith('xpath=')) {{
+                    el = document.evaluate(selector.substring(6), document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+                }} else {{
+                    el = document.querySelector(selector.startsWith('css=') ? selector.substring(4) : selector);
+                }}
+            }}
+            return el ? el.innerHTML : document.documentElement.outerHTML;
+        }})()
+        """
+        res = run_async_sync(execute_browser_operation({"action": "execute_js", "code": js_code}))
+        if res.get("status") == "success":
+            return str(res.get("result", ""))[:int(max_chars)]
+        return ""
+
+    def evaluate(self, script):
+        res = run_async_sync(execute_browser_operation({"action": "execute_js", "code": script}))
+        if res.get("status") == "success":
+            return json.dumps(res.get("result"))
+        else:
+            raise RuntimeError(res.get("error", "Evaluation failed"))
+
+    def elements(self, selector=None, limit=20):
+        sel = selector or "a,button,input,textarea,select,[role='button'],[role='link']"
+        js_code = f"""
+        (() => {{
+            const sel = {json.dumps(sel)};
+            const limit = {int(limit)};
+            const nodes = Array.from(document.querySelectorAll(sel)).slice(0, limit);
+            return nodes.map((el, idx) => ({{
+                index: idx,
+                tag: (el.tagName || '').toLowerCase(),
+                id: el.id || '',
+                classes: el.className || '',
+                role: el.getAttribute('role') || '',
+                name: el.getAttribute('name') || '',
+                ariaLabel: el.getAttribute('aria-label') || '',
+                text: (el.innerText || el.textContent || '').trim().slice(0, 140),
+                visible: !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length)
+            }}));
+        }})()
+        """
+        res = run_async_sync(execute_browser_operation({"action": "execute_js", "code": js_code}))
+        if res.get("status") == "success":
+            return json.dumps(res.get("result"))
+        return "[]"
+
+    def info(self):
+        js_code = "JSON.stringify({url: window.location.href, title: document.title, browser: 'TESS Custom Browser'})"
+        res = run_async_sync(execute_browser_operation({"action": "execute_js", "code": js_code}))
+        if res.get("status") == "success":
+            return res.get("result")
+        return "{}"
+
+    def screenshot(self, path=None):
+        return "Screenshots are supported natively on the host system."
+
+    def close(self):
+        return "Browser Portal active."
 
 
 class ConfigRequest(BaseModel):
@@ -261,6 +561,65 @@ def _extract_resume_text(filename: str, data: bytes) -> str:
         return data.decode("latin-1", errors="ignore")
 
 
+def spawn_tess_browser():
+    """Launches the custom TESS Electron Browser shell in the background."""
+    import os
+    import subprocess
+    import sys
+    
+    project_root = Path(__file__).resolve().parents[2]
+    browser_dir = os.path.join(project_root, "tess_browser")
+    
+    if os.path.exists(browser_dir):
+        try:
+            print("Launching TESS Browser Portal...")
+            subprocess.Popen(
+                ["npm", "start"],
+                cwd=browser_dir,
+                shell=(sys.platform == "win32"),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL
+            )
+            return True
+        except Exception as e:
+            print(f"Failed to spawn TESS Browser Portal: {e}")
+    return False
+
+
+@app.get("/api/browser/status")
+async def get_browser_status():
+    return {"connected": len(manager.active_connections) > 0}
+
+
+@app.post("/api/browser/launch")
+async def launch_browser():
+    success = spawn_tess_browser()
+    return {"status": "success" if success else "failed"}
+
+
+class BrowserExecutionRequest(BaseModel):
+    action: str
+    code: str = ""
+    url: str = ""
+
+
+@app.post("/api/browser/execute")
+async def execute_in_browser(request: BrowserExecutionRequest):
+    if not manager.active_connections:
+        raise HTTPException(status_code=400, detail="No active browser connection.")
+    
+    if request.action == "navigate":
+        res = await execute_browser_operation({"action": "navigate", "url": request.url})
+    elif request.action == "execute_js":
+        res = await execute_browser_operation({"action": "execute_js", "code": request.code})
+    elif request.action == "scrape_page":
+        res = await execute_browser_operation({"action": "scrape_page"})
+    else:
+        raise HTTPException(status_code=400, detail="Invalid action.")
+        
+    return res
+
+
 @app.get("/api/config")
 async def get_config():
     return {
@@ -302,9 +661,15 @@ async def update_config(request: ConfigRequest):
 async def chat(request: ChatRequest):
     user_input = request.message
     user_id = request.user_id
-    print(f"🌐 [WEB] User ({user_id}): {user_input}")
+    print(f"[WEB] User ({user_id}): {user_input}")
 
     try:
+        if manager.active_connections:
+            components["dom_controller"] = BrowserDOMController()
+        else:
+            if "dom_controller" in components and isinstance(components["dom_controller"], BrowserDOMController):
+                components.pop("dom_controller", None)
+
         brain = profiles.get_brain(user_id)
         components["whatsapp"].brain = brain
         components["organizer"].brain = brain

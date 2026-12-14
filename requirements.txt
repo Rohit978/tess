@@ -13,7 +13,7 @@ google-auth-httplib2>=0.1.0
 
 # Vector DB / Memory (Pin to avoid Pydantic issues)
 chromadb>=0.4.22
-numpy<2.0.0
+numpy>=1.26.4
 
 # Tools
 beautifulsoup4>=4.12.0

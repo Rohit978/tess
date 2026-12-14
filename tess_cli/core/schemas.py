@@ -145,6 +145,8 @@ class CalendarAction(BaseAction):
     summary: Optional[str] = None
     start_time: Optional[str] = None
     duration_minutes: int = 60
+    event_id: Optional[str] = None
+    max_results: int = 5
 
 # --- Advanced Skills ---
 class TaskOpAction(BaseAction):
@@ -271,6 +273,14 @@ class OSAction(BaseAction):
     path: Optional[str] = None           # Menu path for sub_action='menu', e.g. 'File->Save'
     max_depth: int = 4                   # Tree depth for sub_action='get_tree'
 
+class IRCTCAction(BaseAction):
+    action: L["irctc_op"]
+    sub_action: L["search", "fill_passengers", "navigate"]
+    source: Optional[str] = None
+    destination: Optional[str] = None
+    date: Optional[str] = None
+    passengers: Optional[list] = None
+
 
 # Master Union
 TessAction = Union[
@@ -282,5 +292,6 @@ TessAction = Union[
     TeachSkillAction, RunSkillAction, TripPlannerAction, ResearchAction,
     ConverterAction, SysAdminAction, PDFOpAction, PresentationOpAction, 
     BroadcastAction, DesignAction, PentestAction, RAGAction, CodingModeAction, ReviewAction,
-    OSAction
+    OSAction, IRCTCAction
 ]
+

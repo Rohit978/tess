@@ -1,33 +1,29 @@
 @echo off
 setlocal
-title TESS AI Supervisor
+title TESS Terminal
 color 0b
 
-:: Get the directory of this script
+:: Change to project directory
 cd /d "%~dp0"
 
-echo --------------------------------------------------
-echo          STARTING TESS TERMINAL PRO
-echo --------------------------------------------------
+:: Set UTF-8 so emojis / special chars don't crash
+chcp 65001 >nul 2>&1
 
-:: Check if .venv exists
-if not exist ".venv" (
-    echo [ERROR] Virtual environment not found.
-    echo Please run 'setup.ps1' first!
-    pause
+:: Ensure .venv exists
+if not exist ".venv\Scripts\python.exe" (
+    echo [ERROR] Virtual environment not found or broken.
+    echo Running setup to fix...
+    call "%~dp0Install_TESS.bat"
     exit /b
 )
 
-:: Activate Venv and Run Supervisor
-echo [LAUNCHER] Activating Brain...
+:: Activate venv and run
 call .venv\Scripts\activate.bat
+set PYTHONUTF8=1
+python supervisor.py %*
 
-echo [LAUNCHER] Starting Supervisor...
-python supervisor.py
-
-:: If it crashes/exits, pause so user can see error
 if %ERRORLEVEL% NEQ 0 (
     echo.
-    echo [ERROR] TESS exited with code %ERRORLEVEL%
+    echo [ERROR] TESS exited with error code %ERRORLEVEL%
     pause
 )

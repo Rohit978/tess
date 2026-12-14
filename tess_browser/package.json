@@ -1,0 +1,15 @@
+{
+  "name": "tess-portal",
+  "version": "1.0.0",
+  "description": "Custom AI-Native Browser wrapper for TESS",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "keywords": [],
+  "author": "Rohit Kumar",
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^31.0.0"
+  }
+}

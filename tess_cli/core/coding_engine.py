@@ -119,6 +119,19 @@ class CodingEngine:
     def test_project(self, filename=None, custom_command=None):
         """Run tests and return results."""
         cmd = custom_command or (f"pytest {filename}" if filename else "pytest")
+        
+        # Security validation
+        from .security import SecurityEngine
+        from .config import Config
+        security = SecurityEngine(level=Config.get_security_level())
+        is_safe, reason = security.validate_action({
+            "action": "execute_command",
+            "command": cmd
+        })
+        if not is_safe:
+            logger.warning(f"Security Blocked CodingEngine Test Command: {cmd}. Reason: {reason}")
+            return f"Security Error: Testing command blocked. Reason: {reason}"
+
         try:
             result = subprocess.run(
                 cmd,

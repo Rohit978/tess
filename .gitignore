@@ -32,3 +32,12 @@ tess_memory/
 # Node
 node_modules/
 package-lock.json
+
+# Generated / debug artifacts
+.pytest_cache/
+dom_page.png
+tess_project.zip
+network_log.txt
+rogue_output.txt
+flake8_*.txt
+vulture_report.txt
