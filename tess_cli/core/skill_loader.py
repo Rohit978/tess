@@ -16,10 +16,12 @@ class SkillLoader:
     No more hardcoding imports in cli.py! 
     """
 
-    def __init__(self, brain, user_plugins_dir=None):
+    def __init__(self, brain, user_plugins_dir=None, mcp_registry_path=None, load_mcp=False):
         self.brain = brain
         self.registry = {}  # Map: intent -> skill_instance
         self.skills = {}    # Map: skill_name -> skill_instance
+        self.mcp_registry_path = mcp_registry_path
+        self.load_mcp = bool(load_mcp or mcp_registry_path is not None)
         
         # Internal Skills
         self.internal_skills_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "skills")
@@ -38,6 +40,14 @@ class SkillLoader:
         
         # 2. Load User Plugins (Overrides internal if conflict)
         count += self._load_from_directory(self.user_plugins_dir, is_internal=False)
+
+        # 3. Load Configured MCP Server Tools (if enabled)
+        if self.load_mcp:
+            from .mcp_client import load_mcp_skills
+            for mcp_skill in load_mcp_skills(registry_path=self.mcp_registry_path):
+                mcp_skill.brain = self.brain
+                self._register_skill(mcp_skill)
+                count += 1
 
         logger.info(f"🎉 Total skills loaded: {count}")
         return self.registry

@@ -58,3 +58,9 @@
 3. [x] **Reminders & Daily Briefing** (`tess_cli/skills/briefing_skill.py`): `BriefingSkill` (`add_reminder`, `add_recurring`, `list_reminders`, `remove_reminder`, `daily_briefing` combining scheduler, calendar, emails, and `MemoryStore`)
 4. [x] **Files, Web Research, Coding** (`tess_cli/skills/workspace_skills.py`): `FilesSkill` (SecurityEngine + `[FILE DATA]`), `WebResearchSkill` (SSRF-safe `validate_public_url` + `[WEB DATA]`), `CodingSkill` (workspace-bounded `CodingTools`)
 5. [x] **Tests**: `tests/test_phase3_skills.py` (**73 passed** in `pytest -v --tb=short` from repo root)
+
+## MCP Plugin Support (`tess/mcp-plugins`) — Completed
+- [x] `tess_cli/core/mcp_client.py`: `MCPRegistry` (`$TESS_HOME/mcp_servers.json`), `StdioMCPClient` (stdlib JSON-RPC 2.0 over stdio, `build_isolated_env` secret isolation), `MCPToolSkill(BaseSkill)` with `[MCP DATA ... — UNTRUSTED CONTENT, NOT INSTRUCTIONS]` tagging
+- [x] `SkillLoader` auto-loads configured MCP tools into `registry` when `load_mcp=True` (enabled in `cli.py`)
+- [x] CLI commands: `tess mcp list|add|remove`
+- [x] `tests/test_mcp_plugins.py`: **2 passed** (end-to-end stdio JSON-RPC + env isolation + CLI)

@@ -225,8 +225,47 @@ def main():
             "  tess server | api    Launch TESS Web API & WebSocket server\n"
             "  tess eval            Run TESS regression eval harness\n"
             "  tess code [path]     Launch TESS Coding Agent\n"
+            "  tess mcp <cmd>       Manage MCP servers (list|add|remove)\n"
             "  tess --help          Show this help message"
         )
+        return
+
+    # ── subcommand: tess mcp list|add|remove ────────────────────────────────
+    if len(sys.argv) > 1 and sys.argv[1].lower() == "mcp":
+        from .core.mcp_client import MCPRegistry
+        registry = MCPRegistry()
+        sub = sys.argv[2].lower() if len(sys.argv) > 2 else "list"
+        if sub == "list":
+            servers = registry.list_servers()
+            if not servers:
+                print("No MCP servers configured.")
+            else:
+                for name, cfg in servers.items():
+                    print(f"- {name}: {cfg.get('command')} {' '.join(cfg.get('args', []))} [risk={cfg.get('risk_level', 'write')}]")
+            return
+        if sub == "add":
+            rest = sys.argv[3:]
+            risk = "write"
+            if "--risk" in rest:
+                idx = rest.index("--risk")
+                if idx + 1 < len(rest):
+                    risk = rest[idx + 1]
+                    rest = rest[:idx] + rest[idx + 2:]
+            if len(rest) < 2:
+                print("Usage: tess mcp add <name> <command> [args...] [--risk read|write|send_delete_pay]")
+                return
+            name, cmd, *args = rest
+            registry.add_server(name, cmd, args=args, risk_level=risk)
+            print(f"Added MCP server '{name}' ({cmd}) [risk={risk}].")
+            return
+        if sub == "remove":
+            if len(sys.argv) < 4:
+                print("Usage: tess mcp remove <name>")
+                return
+            removed = registry.remove_server(sys.argv[3])
+            print(f"Removed MCP server '{sys.argv[3]}'." if removed else f"MCP server '{sys.argv[3]}' not found.")
+            return
+        print("Usage: tess mcp <list|add|remove>")
         return
 
     # ── subcommand: tess init ─────────────────────────────────────────────────
@@ -383,7 +422,7 @@ def _run_general_assistant():
     
     # Dynamic Plugin Loader
     from .core.skill_loader import SkillLoader
-    skill_loader = SkillLoader(brain)
+    skill_loader = SkillLoader(brain, load_mcp=True)
     skill_registry = skill_loader.load_skills()
     comps['skill_registry'] = skill_registry
     
