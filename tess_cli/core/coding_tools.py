@@ -11,6 +11,8 @@ import subprocess
 import sys
 import tempfile
 from .logger import setup_logger
+from .config import Config
+from .security import SecurityEngine
 
 logger = setup_logger("CodingTools")
 
@@ -33,6 +35,7 @@ class CodingTools:
 
     def __init__(self, workspace_root):
         self.workspace_root = os.path.abspath(workspace_root)
+        self.security = SecurityEngine(level=Config.get_security_level())
 
     def _resolve(self, path):
         """Resolve a path relative to workspace root, or use absolute."""
@@ -44,6 +47,14 @@ class CodingTools:
     def read_file(self, path, start_line=None, end_line=None):
         """Read file contents, optionally a line range (1-indexed, inclusive)."""
         abs_path = self._resolve(path)
+
+        # Enforce workspace boundary
+        try:
+            if os.path.commonpath([self.workspace_root, abs_path]) != self.workspace_root:
+                return f"Error: Cannot access outside of workspace root ({self.workspace_root})"
+        except ValueError:
+            return "Error: Path validation failed (different drives?)."
+
         if not os.path.isfile(abs_path):
             return f"Error: File not found: {path}"
 
@@ -85,6 +96,16 @@ class CodingTools:
         except ValueError:
             return "Error: Path validation failed (different drives?)."
             
+        # Security validation
+        is_safe, reason = self.security.validate_action({
+            "action": "file_op",
+            "sub_action": "write",
+            "path": abs_path
+        })
+        if not is_safe:
+            logger.warning(f"Security Blocked Write File: {path}. Reason: {reason}")
+            return f"Security Error: File operation blocked. Reason: {reason}"
+            
         try:
             os.makedirs(os.path.dirname(abs_path), exist_ok=True)
             with open(abs_path, "w", encoding="utf-8") as f:
@@ -102,8 +123,26 @@ class CodingTools:
         Uses atomic write to prevent corruption.
         """
         abs_path = self._resolve(path)
+
+        # Enforce workspace boundary
+        try:
+            if os.path.commonpath([self.workspace_root, abs_path]) != self.workspace_root:
+                return f"Error: Cannot edit outside of workspace root ({self.workspace_root})"
+        except ValueError:
+            return "Error: Path validation failed (different drives?)."
+
         if not os.path.isfile(abs_path):
             return f"Error: File not found: {path}"
+
+        # Security validation
+        is_safe, reason = self.security.validate_action({
+            "action": "file_op",
+            "sub_action": "write",
+            "path": abs_path
+        })
+        if not is_safe:
+            logger.warning(f"Security Blocked Edit File: {path}. Reason: {reason}")
+            return f"Security Error: File operation blocked. Reason: {reason}"
 
         try:
             with open(abs_path, "r", encoding="utf-8") as f:
@@ -286,6 +325,14 @@ class CodingTools:
     def file_outline(self, path):
         """Extract structural outline from Python or Markdown files."""
         abs_path = self._resolve(path)
+
+        # Enforce workspace boundary
+        try:
+            if os.path.commonpath([self.workspace_root, abs_path]) != self.workspace_root:
+                return f"Error: Cannot edit outside of workspace root ({self.workspace_root})"
+        except ValueError:
+            return "Error: Path validation failed (different drives?)."
+
         if not os.path.isfile(abs_path):
             return f"Error: File not found: {path}"
 
@@ -340,6 +387,15 @@ class CodingTools:
 
         if not command or not command.strip():
             return "Error: Empty command."
+
+        # Security validation
+        is_safe, reason = self.security.validate_action({
+            "action": "execute_command",
+            "command": command
+        })
+        if not is_safe:
+            logger.warning(f"Security Blocked Command: {command}. Reason: {reason}")
+            return f"Security Error: Command execution blocked. Reason: {reason}"
 
         try:
             is_ps = "powershell" in command.lower() or command.lower().startswith("pwsh")

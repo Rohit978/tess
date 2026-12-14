@@ -7,19 +7,46 @@ class Executor:
     def __init__(self, safe_mode=True):
         self.safe_mode = safe_mode
 
-    def execute_command(self, command):
+    def execute_command(self, command, allow_noninteractive=False):
         if not command: return "ERROR: Empty command."
 
+        # Security validation
+        from .security import SecurityEngine
+        from .config import Config
+        security = SecurityEngine(level=Config.get_security_level())
+        is_safe, reason = security.validate_action({
+            "action": "execute_command",
+            "command": command
+        })
+        if not is_safe:
+            return f"Security Error: Command execution blocked. Reason: {reason}"
+
         print(f"\n[TESS] > {command}")
+
+        # Check if the command might require Administrator privileges on Windows
+        if sys.platform == "win32":
+            cmd_lower = (command or "").lower()
+            admin_keywords = [
+                "stop-service", "start-service", "restart-service", 
+                "enable-netadapter", "disable-netadapter", "set-executionpolicy", 
+                "netsh", "dism", "sfc", "net stop", "net start", "sc.exe"
+            ]
+            if any(k in cmd_lower for k in admin_keywords):
+                import ctypes
+                try:
+                    is_elevated = ctypes.windll.shell32.IsUserAnAdmin() != 0
+                except Exception:
+                    is_elevated = False
+                if not is_elevated:
+                    print("[TESS WARNING] This command might require Administrative privileges, but TESS is not running in an elevated terminal. Run TESS in an Admin Terminal if this command fails.")
 
         if self.safe_mode:
             if sys.stdin.isatty():
                 confirm = input("Run? (Y/n): ").strip().lower()
                 if confirm not in ['y', 'yes', 'ok', '']:
                     return "Cancelled."
-            else:
-                # Non-interactive: auto-approve in safe mode
-                pass
+            elif not allow_noninteractive:
+                return "Security Error: Command execution blocked in non-interactive safe_mode."
 
         try:
             # Always route through PowerShell as an argv list (shell=False).

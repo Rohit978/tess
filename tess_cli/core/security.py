@@ -14,24 +14,115 @@ class SecurityEngine:
         
         # Dangerous Commands Blacklist (Regex)
         self.dangerous_patterns = [
-            r"rm\s+-rf",           # Unix destroy
-            r"del\s+/s",           # Windows destroy recursive
-            r"format\s+[c-z]:",    # Format drive
-            r"rd\s+/s",            # Remove directory recursive
-            r"net\s+user",         # Network user manipulation
-            r"shutdown",           # Shutdown command
-            r"taskkill",           # Task killing (unless specific)
-            r"reg\s+delete",       # Registry deletion
+            r"rm\s+-rf",                # Unix destroy
+            r"del\s+/s",                # Windows destroy recursive
+            r"format\s+[c-z]:",         # Format drive
+            r"rd\s+/s",                 # Remove directory recursive
+            r"net\s+user",              # Network user manipulation
+            r"shutdown",                # Shutdown command
+            r"taskkill",                # Task killing (unless specific)
+            r"reg\s+delete",            # Registry deletion
+            r"remove-item.*-recurse",   # PowerShell recursive delete
+            r"stop-computer",           # PowerShell shutdown
+            r"restart-computer",        # PowerShell reboot
+            r"invoke-expression",       # PowerShell dynamic eval
+            r"\biex\b",                 # PowerShell iex alias
+            r"-encodedcommand",         # PowerShell encoded payload
+            r"(?:^|\s)-enc(?:\s|$)",    # PowerShell -enc shorthand
+            r"invoke-webrequest.*\|.*iex",
+            r"irm\s+.*\|\s*iex",
+            r"clear-eventlog",
         ]
         
         # Sensitive Paths Blacklist
         self.sensitive_paths = [
             "C:\\Windows",
             "C:\\Program Files",
-            "C:\\Users",  # AppData check below
             "System32",
         ]
         self.sensitive_path_pattern_appdata = re.compile(r"C:\\Users\\[^\\]+\\AppData", re.IGNORECASE)
+        self.secret_path_patterns = [
+            re.compile(r"(?:^|[/\\])\.env(?:\.[^/\\]+)?$", re.IGNORECASE),
+            re.compile(r"[/\\]\.tess[/\\]", re.IGNORECASE),
+            re.compile(r"(?:^|[/\\])\.tess[/\\]?", re.IGNORECASE),
+            re.compile(r"(?:^|[/\\])credentials\.json$", re.IGNORECASE),
+            re.compile(r"(?:^|[/\\])token[^/\\]*\.json$", re.IGNORECASE),
+            re.compile(r"[/\\]\.ssh(?:[/\\]|$)", re.IGNORECASE),
+            re.compile(r"(?:^|[/\\])vault\.json\.enc$", re.IGNORECASE),
+            re.compile(r"(?:^|[/\\])\.key$", re.IGNORECASE),
+        ]
+        self.env_sensitive_patterns = [
+            re.compile(r"\$env:(?:appdata|localappdata|windir|systemroot|userprofile)\b", re.IGNORECASE),
+            re.compile(r"%(?:appdata|localappdata|windir|systemroot)%", re.IGNORECASE),
+        ]
+
+    def _is_sensitive_or_secret_path(self, path_str, check_system=True, check_secrets=True):
+        if not path_str:
+            return None
+        raw = str(path_str)
+        try:
+            resolved = os.path.realpath(raw)
+        except Exception:
+            resolved = os.path.normpath(raw)
+        candidates = [raw, os.path.normpath(raw), resolved]
+
+        if check_system:
+            for cand in candidates:
+                cand_low = cand.lower()
+                for sp in self.sensitive_paths:
+                    if os.path.normpath(sp).lower() in cand_low:
+                        return f"Sensitive Path: {sp}"
+                if self.sensitive_path_pattern_appdata.search(cand):
+                    return "Sensitive Path: AppData"
+                for pat in self.env_sensitive_patterns:
+                    if pat.search(cand):
+                        return "Sensitive Path (env var)"
+
+        if check_secrets:
+            for cand in candidates:
+                for pat in self.secret_path_patterns:
+                    if pat.search(cand):
+                        return "Protected Secret/Credential Path"
+        return None
+
+    def classify_risk(self, action_dict):
+        """
+        Classify an action into 'read', 'write', or 'send_delete_pay'.
+        """
+        action = str(action_dict.get("action", "")).lower()
+        sub = str(action_dict.get("sub_action", "")).lower()
+
+        if action == "gmail_op" and sub == "send":
+            return "send_delete_pay"
+        if action == "whatsapp_op" and sub in ("send", "reply", "call", "auto_reply"):
+            return "send_delete_pay"
+        if action == "calendar_op" and sub == "delete":
+            return "send_delete_pay"
+        if action == "file_op" and sub == "delete":
+            return "send_delete_pay"
+        if action == "vault_op" and sub == "delete":
+            return "send_delete_pay"
+        if action == "git_op" and sub == "push":
+            return "send_delete_pay"
+        if action == "system_control" and sub in ("shutdown", "restart", "reboot"):
+            return "send_delete_pay"
+
+        if action == "execute_command":
+            return "write"
+        if action == "file_op" and sub in ("write", "patch"):
+            return "write"
+        if action == "code_op" and sub in ("write", "execute", "test", "scaffold"):
+            return "write"
+        if action == "calendar_op" and sub == "create":
+            return "write"
+        if action == "git_op" and sub in ("commit", "add", "pull"):
+            return "write"
+        if action == "pdf_op" and sub in ("merge", "split", "replace_text", "create"):
+            return "write"
+        if action == "vault_op" and sub == "store":
+            return "write"
+
+        return "read"
 
     def validate_action(self, action_dict):
         """
@@ -53,9 +144,14 @@ class SecurityEngine:
             for path in self.sensitive_paths:
                 if os.path.normpath(path).lower() in os.path.normpath(cmd).lower():
                     return False, f"Blocked Access to Sensitive Path: {path}"
-            # Check AppData pattern
             if self.sensitive_path_pattern_appdata.search(cmd):
                 return False, "Blocked Access to Sensitive Path: AppData"
+            for pat in self.env_sensitive_patterns:
+                if pat.search(cmd):
+                    return False, "Blocked Access to Sensitive Path (env var)"
+            for pat in self.secret_path_patterns:
+                if pat.search(cmd):
+                    return False, "Blocked Access to Protected Secret/Credential Path"
             
             # High Security: Block significant file modifications
             if self.level == "HIGH" and any(x in cmd for x in [">", ">>", "write", "set-content"]):
@@ -63,21 +159,37 @@ class SecurityEngine:
 
         # 2. File Operation Validation
         elif action_type == "file_op":
-            sub_action = action_dict.get("sub_action")
+            sub_action = str(action_dict.get("sub_action", "")).lower()
             path = action_dict.get("path", "")
             
             if sub_action in ["write", "patch", "delete"]:
-                 # Check Sensitive Paths
-                for sp in self.sensitive_paths:
-                    if os.path.normpath(sp).lower() in os.path.normpath(path).lower():
-                        return False, f"Blocked Write/Delete on Sensitive Path: {sp}"
-                if self.sensitive_path_pattern_appdata.search(path):
-                    return False, "Blocked Write/Delete on Sensitive Path: AppData"
+                hit = self._is_sensitive_or_secret_path(path, check_system=True, check_secrets=True)
+                if hit:
+                    return False, f"Blocked {sub_action} on {hit}"
+            elif sub_action in ["read", "list", ""]:
+                hit = self._is_sensitive_or_secret_path(path, check_system=False, check_secrets=True)
+                if hit:
+                    return False, f"Blocked {sub_action or 'access'} on {hit}"
 
         # 3. System Control Validation
         elif action_type == "system_control":
-             # Generally safe, unless we restrict screenshots for privacy
-             pass
+            sub_action = str(action_dict.get("sub_action", "")).lower()
+            if sub_action in ("shutdown", "restart", "reboot"):
+                return False, f"Blocked Dangerous System Control: {sub_action}"
+
+        # 4. Code Operation Validation
+        elif action_type == "code_op":
+            sub_action = str(action_dict.get("sub_action", "")).lower()
+            target_path = action_dict.get("path") or action_dict.get("filename") or ""
+            if sub_action in ("write", "execute", "test", "scaffold") and target_path:
+                hit = self._is_sensitive_or_secret_path(target_path, check_system=True, check_secrets=True)
+                if hit:
+                    return False, f"Blocked code_op({sub_action}) on {hit}"
+            if sub_action == "test" and action_dict.get("command"):
+                cmd = str(action_dict.get("command", "")).lower()
+                for pattern in self.dangerous_patterns:
+                    if re.search(pattern, cmd):
+                        return False, f"Blocked Dangerous Test Command Pattern: {pattern}"
              
         # Default: Safe
         return True, "Action Permitted"

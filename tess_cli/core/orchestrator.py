@@ -34,6 +34,9 @@ class ActionDispatcher:
         self.brain = brain
         self.output_handler = output_handler
         self.skill_registry = skill_registry or {}
+        from .security import SecurityEngine
+        from .config import Config
+        self.security = components.get("security") or SecurityEngine(level=Config.get_security_level())
 
     def dispatch(self, action_data):
         """
@@ -50,6 +53,12 @@ class ActionDispatcher:
             action_data["action"] = "reply_op"
             action_data.setdefault("content", str(action_type))
             action_type = "reply_op"
+
+        # Central Security Gate (covers CLI, Web API, Telegram, Planner steps, and Run-Skill steps)
+        is_safe, reason = self.security.validate_action(action_data)
+        if not is_safe:
+            logger.warning(f"SecurityEngine blocked '{action_type}': {reason}")
+            return out(f"Security Error: Action '{action_type}' blocked. Reason: {reason}", self.output_handler)
 
         # 1. Check Dynamic Skills First
         if action_type in self.skill_registry:
