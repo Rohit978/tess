@@ -30,12 +30,12 @@
 
 ---
 
-## Phase 1A: Stabilize (In Progress)
-- [ ] Branch `tess/phase-1-stabilize` + `TESS_NOTES.md`
-- [ ] Guard `test_screencast.py` & `tess_cli/__main__.py`, add `--help` to `cli.py`, harden `Config.load()` (`TESS_HOME` + fallback), ignore `token_gmail.json`
-- [ ] Fix crashes: `pdf_skill.py`, `orchestrator.py` (gmail/calendar keys, vault redaction, git commit injection, skill_manager handlers, `record_history`), `profile_manager.py`, `telegram_bot.py`, `user_profile.py`, `command_indexer.py`
-- [ ] Enforce `SecurityEngine` centrally in `ActionDispatcher.dispatch`, expand patterns/paths + `classify_risk`, enforce `edit_file` workspace boundary, fix `Executor` non-TTY auto-approve
-- [ ] Isolate test `~/.tess` side effects & add Phase 1 regression tests
+## Phase 1A: Stabilize (Completed on `tess/phase-1-stabilize`)
+- [x] Branch `tess/phase-1-stabilize` + `TESS_NOTES.md`
+- [x] Guard `test_screencast.py` & `tess_cli/__main__.py`, add `--help` to `cli.py`, harden `Config.load()` (`TESS_HOME` + temp fallback, `SAFE_MODE`/`SECURITY_LEVEL` env overrides), ignore `token_gmail.json`
+- [x] Fix crashes: `pdf_skill.py`, `orchestrator.py` (gmail/calendar keys, vault redaction, git commit injection, skill_manager handlers, `record_history`), `profile_manager.py`, `telegram_bot.py` (auth gate + `cmd_clear` + `web_search`), `user_profile.py` (`track_session=False`, `deepcopy`), `command_indexer.py`
+- [x] Enforce `SecurityEngine` centrally in `ActionDispatcher.dispatch`, expand patterns/paths + `classify_risk`, enforce `edit_file` workspace boundary, block non-TTY auto-approve in `Executor(safe_mode=True)`
+- [x] Isolate test `~/.tess` side effects (`TESS_HOME`/`USERPROFILE`) & add 15 new regression tests (**61 passed** in `pytest -v --tb=short` from repo root)
 
 ## Phase 1B: Memory Unification (Pending User Approval)
 - Present unified `MemoryStore` (SQLite `$TESS_HOME/memory.db`) plan to user before editing memory modules.
