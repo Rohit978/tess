@@ -24,6 +24,7 @@ vector_db/
 config.env
 credentials.json
 token.json
+token_gmail.json
 google_key.json
 tess_data/
 tess_memory/

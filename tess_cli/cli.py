@@ -130,60 +130,114 @@ def start_telegram_bot(profiles, components, screencast=None):
     except Exception:
         pass  # Silent — never pollute the terminal
 
+def spawn_tess_server():
+    """Checks if the TESS API port is open. If not, launches the server in a separate console window."""
+    import socket
+    import subprocess
+    import sys
+    
+    # Check if port 8000 is occupied
+    port_in_use = False
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        # connect_ex returns 0 if connection was successful (port is in use)
+        if s.connect_ex(('127.0.0.1', 8000)) == 0:
+            port_in_use = True
+            
+    if not port_in_use:
+        try:
+            print("[TESS] Spawning TESS API Server in a new console window...")
+            if sys.platform == "win32":
+                # CREATE_NEW_CONSOLE = 0x00000010
+                subprocess.Popen(
+                    [sys.executable, "-m", "tess_cli.api.server"],
+                    creationflags=subprocess.CREATE_NEW_CONSOLE
+                )
+            else:
+                # Fallback for Linux/macOS
+                subprocess.Popen(
+                    [sys.executable, "-m", "tess_cli.api.server"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL
+                )
+        except Exception as e:
+            logger.debug(f"Failed to spawn TESS API server in new console: {e}")
+
+
+def spawn_tess_browser():
+    """Launches the custom TESS Electron Browser shell in the background."""
+    import os
+    import subprocess
+    import sys
+    
+    project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    browser_dir = os.path.join(project_root, "tess_browser")
+    
+    if os.path.exists(browser_dir):
+        try:
+            print("Launching TESS Browser Portal...")
+            # On Windows, we use shell=True to run npm directly without absolute executable path resolution
+            subprocess.Popen(
+                ["npm", "start"],
+                cwd=browser_dir,
+                shell=(sys.platform == "win32"),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL
+            )
+        except Exception as e:
+            logger.debug(f"Failed to spawn TESS Browser Portal: {e}")
+
 def main():
-    # Fast Exit for Init
+    if len(sys.argv) > 1 and sys.argv[1].lower() in ["-h", "--help", "help"]:
+        print(
+            "TESS Terminal Pro — Usage:\n"
+            "  tess                 Launch interactive TESS assistant\n"
+            "  tess init            Run interactive setup wizard\n"
+            "  tess build [path]    Run Ralph autonomous builder\n"
+            "  tess server | api    Launch TESS Web API & WebSocket server\n"
+            "  tess eval            Run TESS regression eval harness\n"
+            "  tess code [path]     Launch TESS Coding Agent\n"
+            "  tess --help          Show this help message"
+        )
+        return
+
+    # ── subcommand: tess init ─────────────────────────────────────────────────
     if len(sys.argv) > 1 and sys.argv[1].lower() == "init":
         from .core.setup_wizard import SetupWizard
         SetupWizard().run()
         return
 
-    # Fast Exit for Ralph Build Loop
+    # ── subcommand: tess build [path] (Ralph autonomous builder) ─────────────
     if len(sys.argv) > 1 and sys.argv[1].lower() == "build":
         target_dir = sys.argv[2] if len(sys.argv) > 2 else "."
         print_banner()
         print_info(f"Initializing TESS Ralph Builder in {target_dir}")
-        
-        # We need a headless brain and coding engine to run Ralph
         try:
             user_profile = UserProfile()
             profiles = ProfileManager()
             brain = profiles.get_brain("terminal_user")
             brain.personality = user_profile.personality
-            
             coding_engine = CodingEngine(brain)
             ralph = RalphOrchestrator(coding_engine)
             ralph.run_loop(target_dir)
-            
         except Exception as e:
             print_error(f"Ralph Build Loop crashed: {e}")
             logger.error(e, exc_info=True)
         return
 
-    # Fast Exit for Coding Mode: tess code [path]
-    if len(sys.argv) > 1 and sys.argv[1].lower() == "code":
-        target_dir = sys.argv[2] if len(sys.argv) > 2 else "."
-        print_banner()
-        print_info("Launching TESS Coding Mode...")
-        try:
-            user_profile = UserProfile()
-            profiles = ProfileManager()
-            brain = profiles.get_brain("terminal_user")
-            brain.personality = user_profile.personality
-            
-            agent = CodingAgent(brain, workspace_path=target_dir)
-            agent.start()
-        except Exception as e:
-            print_error(f"Coding Mode crashed: {e}")
-            logger.error(e, exc_info=True)
+    # ── subcommand: tess server / tess api ───────────────────────────────────
+    if len(sys.argv) > 1 and sys.argv[1].lower() in ["server", "api"]:
+        import uvicorn
+        from .api.server import app
+        print("[TESS] Launching TESS Web API & WebSocket Server on http://localhost:8000...")
+        uvicorn.run(app, host="0.0.0.0", port=8000)
         return
 
-    # Fast Exit for Eval Harness: tess eval
+    # ── subcommand: tess eval ─────────────────────────────────────────────────
     if len(sys.argv) > 1 and sys.argv[1].lower() == "eval":
         print_banner()
         print_info("Running TESS regression eval harness...")
         try:
             from .core.eval_harness import run_regression_suite, print_regression_summary
-
             summary = run_regression_suite()
             print_regression_summary(summary)
         except Exception as e:
@@ -191,6 +245,31 @@ def main():
             logger.error(e, exc_info=True)
         return
 
+    # ── subcommand: tess code [path] — separate coding agent (Claude Code style) ──
+    if len(sys.argv) > 1 and sys.argv[1].lower() in ["code", "coding"]:
+        target_dir = sys.argv[2] if len(sys.argv) > 2 and os.path.isdir(sys.argv[2]) else "."
+        print_banner()
+        print_info("TESS Coding Agent — type your task, 'exit' to quit.")
+        try:
+            user_profile = UserProfile()
+            profiles = ProfileManager()
+            brain = profiles.get_brain("terminal_user")
+            brain.personality = user_profile.personality
+            agent = CodingAgent(brain, workspace_path=target_dir)
+            agent.start()
+        except Exception as e:
+            print_error(f"Coding Agent crashed: {e}")
+            logger.error(e, exc_info=True)
+        return
+
+    # ── DEFAULT: tess — normal terminal assistant loop ────────────────────────
+    _run_general_assistant()
+    return
+
+
+def _run_general_assistant():
+
+    """The original full-featured general assistant loop (tess chat)."""
     print_banner()
 
     # Core Initialization
@@ -200,7 +279,7 @@ def main():
         profiles = ProfileManager(knowledge_db=knowledge_db)
         executor = Executor(safe_mode=Config.SAFE_MODE)
         security = SecurityEngine(level=Config.get_security_level())
-        
+
         brain = profiles.get_brain("terminal_user")
         brain.personality = user_profile.personality
         brain.history[0]["content"] = Config.get_system_prompt(user_profile.personality)
@@ -279,24 +358,34 @@ def main():
     # comps.update(skill_loader.skills)
 
     # Missing Skills Added
-    from .skills.trip_planner import TripPlannerSkill
-    from .skills.converter import FileConverter
-    from .core.skill_manager import SkillManager
+    try:
+        from .skills.trip_planner import TripPlannerSkill
+        if Config.is_module_enabled("trip_planner"):
+            comps['trip_planner'] = TripPlannerSkill(brain)
+    except Exception as e:
+        logger.warning(f"TripPlannerSkill unavailable: {e}")
 
-    if Config.is_module_enabled("trip_planner"):
-        comps['trip_planner'] = TripPlannerSkill(brain)
-    
-    if Config.is_module_enabled("file_converter"):
-        comps['converter'] = FileConverter()
+    try:
+        from .skills.converter import FileConverter
+        if Config.is_module_enabled("file_converter"):
+            comps['converter'] = FileConverter()
+    except Exception as e:
+        logger.warning(f"FileConverter unavailable: {e}")
 
-    if Config.is_module_enabled("skills"): # Legacy Skill Manager
-        # Use user name or default
-        uid = user_profile.name or "default"
-        comps['skill_manager'] = SkillManager(user_id=uid)
+    try:
+        from .core.skill_manager import SkillManager
+        if Config.is_module_enabled("skills"): # Legacy Skill Manager
+            uid = user_profile.name or "default"
+            comps['skill_manager'] = SkillManager(user_id=uid)
+    except Exception as e:
+        logger.warning(f"SkillManager unavailable: {e}")
 
     # Local Design Skills
-    from .skills.design_genius import DesignGenius
-    comps['design_genius'] = DesignGenius(brain)
+    try:
+        from .skills.design_genius import DesignGenius
+        comps['design_genius'] = DesignGenius(brain)
+    except Exception as e:
+        logger.warning(f"DesignGenius unavailable: {e}")
 
     # Background Services
     if Config._data.get("integrations", {}).get("librarian", {}).get("enabled", False):

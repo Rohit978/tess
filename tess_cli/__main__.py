@@ -15,12 +15,13 @@ warnings.filterwarnings("ignore", message=".*google.api_core.*")
 warnings.filterwarnings("ignore", module="google.generativeai")
 
 # 2. RUN CLI
-try:
-    from .cli import main
-    main()
-except ImportError:
-    # Fallback if running as script not package
-    # Append parent dir
-    sys.path.append(os.path.dirname(os.path.dirname(__file__)))
-    from tess_cli.cli import main
-    main()
+if __name__ == "__main__":
+    try:
+        from .cli import main
+        main()
+    except ImportError:
+        # Fallback if running as script not package
+        # Append parent dir
+        sys.path.append(os.path.dirname(os.path.dirname(__file__)))
+        from tess_cli.cli import main
+        main()

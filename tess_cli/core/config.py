@@ -2,6 +2,7 @@ import os
 import json
 import copy
 import random
+import tempfile
 import collections.abc
 from dotenv import load_dotenv
 
@@ -41,7 +42,7 @@ class Config:
 
     # --- CONSTANTS ---
     HOME_DIR = os.path.expanduser("~")
-    TESS_DIR = os.path.join(HOME_DIR, ".tess") # Home sweet home
+    TESS_DIR = os.environ.get("TESS_HOME") or os.path.join(HOME_DIR, ".tess") # Home sweet home
     CONFIG_PATH = os.path.join(TESS_DIR, "config.json")
     ENV_PATH = os.path.join(TESS_DIR, "config.env")
 
@@ -117,8 +118,23 @@ class Config:
     @classmethod
     def load(cls):
         """Loads configuration from JSON or Env."""
-        # 1. Ensure TESS Dir exists
-        os.makedirs(cls.TESS_DIR, exist_ok=True)
+        # 1. Ensure TESS Dir exists (allow TESS_HOME override & restricted-home fallback)
+        env_tess_home = os.environ.get("TESS_HOME")
+        if env_tess_home:
+            cls.TESS_DIR = env_tess_home
+            cls.CONFIG_PATH = os.path.join(cls.TESS_DIR, "config.json")
+            cls.ENV_PATH = os.path.join(cls.TESS_DIR, ".env")
+            cls._data["paths"]["workspace"] = os.path.join(cls.TESS_DIR, "workspace")
+            cls._data["paths"]["memory_db"] = os.path.join(cls.TESS_DIR, "memory_db")
+        try:
+            os.makedirs(cls.TESS_DIR, exist_ok=True)
+        except (PermissionError, OSError):
+            cls.TESS_DIR = os.path.join(tempfile.gettempdir(), "tess_fallback")
+            cls.CONFIG_PATH = os.path.join(cls.TESS_DIR, "config.json")
+            cls.ENV_PATH = os.path.join(cls.TESS_DIR, ".env")
+            cls._data["paths"]["workspace"] = os.path.join(cls.TESS_DIR, "workspace")
+            cls._data["paths"]["memory_db"] = os.path.join(cls.TESS_DIR, "memory_db")
+            os.makedirs(cls.TESS_DIR, exist_ok=True)
 
         # 2. Try JSON Load
         if os.path.exists(cls.CONFIG_PATH):
@@ -159,8 +175,15 @@ class Config:
         cls._load_env_fallback()
 
         # 4. Ensure Dirs
-        os.makedirs(cls._data["paths"]["workspace"], exist_ok=True)
-        os.makedirs(cls._data["paths"]["memory_db"], exist_ok=True)
+        try:
+            os.makedirs(cls._data["paths"]["workspace"], exist_ok=True)
+            os.makedirs(cls._data["paths"]["memory_db"], exist_ok=True)
+        except (PermissionError, OSError):
+            fallback_base = os.path.join(tempfile.gettempdir(), "tess_fallback")
+            cls._data["paths"]["workspace"] = os.path.join(fallback_base, "workspace")
+            cls._data["paths"]["memory_db"] = os.path.join(fallback_base, "memory_db")
+            os.makedirs(cls._data["paths"]["workspace"], exist_ok=True)
+            os.makedirs(cls._data["paths"]["memory_db"], exist_ok=True)
         
         # 5. Load Vault (optional)
         try:
@@ -207,6 +230,15 @@ class Config:
                 cls._data["integrations"]["telegram"]["enabled"] = True
                 cls._data["integrations"]["telegram"]["token"] = token
                 cls._data["integrations"]["telegram"]["user_id"] = os.getenv("TELEGRAM_ALLOWED_USER_ID", "")
+
+        # Security overrides from .env / environment
+        safe_mode_env = os.getenv("SAFE_MODE")
+        if safe_mode_env is not None and safe_mode_env.strip() != "":
+            cls._data["security"]["safe_mode"] = safe_mode_env.strip().lower() in ("1", "true", "yes", "on")
+
+        sec_level_env = os.getenv("SECURITY_LEVEL")
+        if sec_level_env and sec_level_env.strip().upper() in ("HIGH", "MEDIUM", "LOW"):
+            cls._data["security"]["level"] = sec_level_env.strip().upper()
 
         # Sandbox settings from environment variables
         # These are not part of _data, but direct class attributes for simplicity
@@ -273,6 +305,14 @@ class Config:
             "\n[ANTI-HALLUCINATION]\n"
             "- You are a tool-user, NOT a developer. DO NOT try to import internal Python modules from 'tess_cli'.\n"
             "- If you need system context, use 'file_op' on 'README_DETAILED.md' or 'task.md' only if requested.\n"
+            "\n[INCREMENTAL STEP-BY-STEP AGENT RULE]\n"
+            "- You operate in a multi-turn agent loop. You must execute ONLY ONE action per turn.\n"
+            "- **CRITICAL: NEVER hallucinate steps or write in your 'thought' that you have done something before executing the corresponding tool.**\n"
+            "- You must wait for the system to return the execution result before taking the next step.\n"
+            "- For example, if the user asks you to automate checking a train on IRCTC:\n"
+            "  * Turn 1: Output `dom_op(sub_action='open', url='https://www.irctc.co.in/nget/train-search?trainNo=12547')` and STOP.\n"
+            "  * Turn 2: Once the page loads, analyze the result. If you need to click/type, output the exact click/type command and STOP.\n"
+            "- Never bundle multiple logical steps in your thought or pretend they happened in a single reply.\n"
             "\nSTRICT ACTION SCHEMA:\n"
             "- Every action MUST have a data parameter (usually 'content', 'command', or 'query').\n"
             "- **KEEP YOUR 'THOUGHT' FIELD EXTREMELY BRIEF (1 sentence max).**\n"
@@ -299,7 +339,7 @@ class Config:
             "- dom_op: sub_action ('open', 'navigate', 'click', 'type', 'fill', 'press', 'wait', 'text', 'html', 'eval', 'elements', 'info', 'screenshot', 'close').\n"
             "  * Use for browser DOM automation only. Supports selectors in css/xpath/text/role formats.\n"
             "  * Selector examples: css=#login, xpath=//button[contains(.,'Next')], text=Continue, role=button;name=Continue\n"
-            "  * Default browser is Edge. You can pass browser='edge'|'chrome'|'chromium'.\n"
+            "  * IMPORTANT: TESS has a dedicated custom desktop browser portal window running on the user's screen. Any 'dom_op' action will run LIVE inside this visible browser window in real-time, allowing you to bypass bot detection, fill forms, check trains, and log in. Always use 'dom_op' to browse and interact with websites (like IRCTC, WhatsApp, Gmail, etc.) instead of running command prompt 'start <url>' or CLI browser tools.\n"
             "- hearing_op: sub_action ('listen_ptt', 'smart_listen', 'transcribe_file', 'listen_system', 'listen_system_reply', 'speak').\n"
             "  * Use for push-to-talk hearing, system-audio listening, and speech I/O.\n"
             "- gmail_op: Use 'to', 'subject', 'body'.\n"
@@ -352,6 +392,11 @@ class Config:
             "    - 'type my name in the name field' → os_op(sub_action='type', query='Name', text='Rohit')\n"
             "    - 'what buttons are in VS Code?' → os_op(sub_action='get_tree', app='Visual Studio Code')\n"
             "    - 'click File then Save' → os_op(sub_action='menu', path='File->Save')\n"
+            "- irctc_op: sub_action ('search', 'fill_passengers', 'navigate'). Use 'source', 'destination', 'date', 'passengers'.\n"
+            "  * Automates train searching and passenger detail entry on IRCTC via tess_browser.\n"
+            "  * Use sub_action='navigate' to go to the page and prompt the user to log in manually.\n"
+            "  * Use sub_action='search' to search for trains with 'source', 'destination', and 'date' (format: 'DD-MM-YYYY').\n"
+            "  * Use sub_action='fill_passengers' to fill in the passenger list 'passengers' (format: list of dicts like [{'name': 'Rohit', 'age': 28, 'gender': 'M', 'berth': 'LB'}]).\n"
             "\n"
             "STRICT OPERATIONAL RULES (OVERRIDES ALL ABOVE):\n"
             "1. JSON ONLY. No preamble.\n"
@@ -359,7 +404,8 @@ class Config:
             "3. For 'play music/videos', ALWAYS use youtube_op. NEVER use web_search, launch_app, or execute_command to open a browser.\n"
             "4. For WhatsApp, ALWAYS use whatsapp_op. NEVER check for running browsers or try to launch edge/chrome manually.\n"
             "   NEVER launch mobile URI schemes like 'whatsapp:' for calls. Use whatsapp_op(sub_action='call'|'answer') so Playwright controls WhatsApp Web.\n"
-            "5. Verify tools exist before planning."
+            "5. Verify tools exist before planning.\n"
+            "6. For browser automation, checking tickets/status (like IRCTC), form-filling, or reading pages, ALWAYS use 'dom_op' to interact LIVE with the custom TESS Browser Portal window."
         )
 
     SYSTEM_PROMPT = "" # Kept for backward compatibility but get_system_prompt should be used.
