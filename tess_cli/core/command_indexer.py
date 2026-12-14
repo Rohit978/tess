@@ -14,12 +14,15 @@ class CommandIndexer:
     """
     def __init__(self, knowledge_base: KnowledgeBase):
         self.kb = knowledge_base
-        self.kb_collection = self.kb.collection # Direct access to chroma collection
+        self.kb_collection = self.kb.collection if self.kb else None
 
     def index_system_commands(self):
         """
         Main entry point: Scans, enriches, and indexes commands.
         """
+        if self.kb_collection is None:
+            logger.warning("KnowledgeBase collection unavailable; skipping command indexing.")
+            return "KnowledgeBase unavailable."
         logger.info("Starting System Command Indexing...")
         
         # 1. Run PowerShell Scanner

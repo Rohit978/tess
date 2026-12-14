@@ -3,6 +3,7 @@ TESS User Profile - Persistent Personalization
 Stores user facts, preferences, and stats across sessions.
 """
 
+import copy
 import json
 import os
 import re
@@ -39,10 +40,14 @@ class UserProfile:
         }
     }
 
-    def __init__(self):
+    def __init__(self, track_session=True):
+        tess_home = os.environ.get("TESS_HOME") or os.path.join(os.path.expanduser("~"), ".tess")
+        self.PROFILE_DIR = tess_home
+        self.PROFILE_PATH = os.path.join(self.PROFILE_DIR, "user_profile.json")
         os.makedirs(self.PROFILE_DIR, exist_ok=True)
         self.data = self._load()
-        self._update_session()
+        if track_session:
+            self._update_session()
 
     def _load(self):
         """Load profile from disk."""
@@ -51,7 +56,7 @@ class UserProfile:
                 with open(self.PROFILE_PATH, 'r') as f:
                     loaded = json.load(f)
                     # Merge with defaults for new fields
-                    merged = self.DEFAULT_PROFILE.copy()
+                    merged = copy.deepcopy(self.DEFAULT_PROFILE)
                     for k, v in loaded.items():
                         if isinstance(v, dict) and isinstance(merged.get(k), dict):
                             merged[k].update(v)
@@ -60,7 +65,7 @@ class UserProfile:
                     return merged
             except Exception as e:
                 logger.error(f"Failed to load profile: {e}")
-        return self.DEFAULT_PROFILE.copy()
+        return copy.deepcopy(self.DEFAULT_PROFILE)
 
     def save(self):
         """Save profile to disk."""

@@ -1,4 +1,6 @@
 import os
+import subprocess
+import sys
 from .schemas import TessAction
 from .logger import setup_logger
 from .terminal_ui import C, print_tess_message, print_tess_action, print_error, print_warning
@@ -407,7 +409,8 @@ class ActionDispatcher:
         if not gc: return
         
         if data.get("sub_action") == "send":
-            return out(gc.send_email(data.get("to_email"), data.get("subject"), data.get("body")), self.output_handler)
+            recipient = data.get("to_email") or data.get("to")
+            return out(gc.send_email(recipient, data.get("subject"), data.get("body")), self.output_handler)
         return out(gc.list_emails(data.get("max_results", 5)), self.output_handler)
 
     def _handle_calendar_op(self, data):
@@ -416,8 +419,15 @@ class ActionDispatcher:
         
         sub = data.get("sub_action")
         if sub == "create":
-            return out(gc.create_event(data.get("summary"), data.get("start_time"), data.get("duration_minutes", 60)), self.output_handler)
-        return out(gc.list_events(), self.output_handler)
+            start = data.get("start_time") or data.get("start")
+            return out(gc.create_event(
+                data.get("summary"), 
+                start, 
+                data.get("duration_minutes", 60)
+            ), self.output_handler)
+        elif sub == "delete":
+            return out(gc.delete_event(data.get("event_id")), self.output_handler)
+        return out(gc.list_events(data.get("max_results", 5)), self.output_handler)
 
     def _handle_code_op(self, data):
         ce = self._get_component('coding_engine', "Coding Engine")
@@ -553,7 +563,10 @@ class ActionDispatcher:
         elif sub == "get":
             if not key: return out("Provide 'key' to retrieve.", self.output_handler)
             secret = vault.get_secret(key)
-            if secret: return out(f"SECRET retrieved: {secret}", self.output_handler)
+            if secret:
+                if sys.stdin.isatty():
+                    print(f"[VAULT] {key} = {secret}")
+                return f"Secret '{key}' retrieved (redacted from history/logs)."
             return out(f"Secret '{key}' not found.", self.output_handler)
         
         elif sub == "list":
@@ -569,11 +582,6 @@ class ActionDispatcher:
         """Handles explicit memory operations."""
         kb = self.components.get('knowledge_db')
         if not kb:
-            # Try to grab explicit or fallback memory engine if KB is not initialized in components
-            # This happens if 'memory' module is disabled but we still want basic memory
-            from .memory_engine import MemoryEngine
-            # This is a bit hacky, creating a temporary engine if main one isn't there
-            # Better to rely on Config.is_module_enabled("memory")
             return out("Memory module is disabled in config.", self.output_handler)
 
         sub = data.get("sub_action")
@@ -609,28 +617,39 @@ class ActionDispatcher:
             "add": "git add ."
         }
         
-        if sub in cmds:
+        if sub == "commit":
             out(f"Git: {sub}", self.output_handler)
-            
             # --- Auto-Review Hook before Commit ---
-            if sub == "commit" and "review_op" in self.skill_registry:
+            if "review_op" in self.skill_registry:
                 out("\n[TESS REVIEW] Running pre-commit AI code review...", self.output_handler)
                 diff_out = exe.execute_command("git diff --cached")
                 if not diff_out.strip() or "ERROR:" in diff_out:
                     diff_out = exe.execute_command("git diff")
-                
                 if diff_out.strip() and "ERROR:" not in diff_out:
                     try:
                         review_result = self.skill_registry["review_op"].execute(
-                            {"sub_action": "diff", "content": diff_out}, 
+                            {"sub_action": "diff", "content": diff_out},
                             {"components": self.components, "output_handler": self.output_handler}
                         )
-                        # We just display it and proceed. In a stricter setup, we could block it.
                         out(f"\n[PRE-COMMIT REVIEW FINDINGS]\n{review_result}\n", self.output_handler)
                     except Exception as e:
                         out(f"Auto-review failed: {e}", self.output_handler)
-            # ---------------------------------------
+            commit_msg = str(data.get("message") or "update").strip() or "update"
+            try:
+                res = subprocess.run(
+                    ["git", "commit", "-a", "-m", commit_msg],
+                    shell=False,
+                    capture_output=True,
+                    text=True,
+                    cwd=os.getcwd(),
+                    timeout=60,
+                )
+                return res.stdout + (f"\n[STDERR]: {res.stderr}" if res.stderr else "")
+            except Exception as e:
+                return f"Git commit failed: {e}"
 
+        if sub in cmds:
+            out(f"Git: {sub}", self.output_handler)
             return f"{exe.execute_command(cmds[sub])}"
 
         return out(f"Unknown git sub_action: {sub}", self.output_handler)
@@ -712,11 +731,27 @@ class ActionDispatcher:
 
     def _handle_run_skill(self, data):
         sm = self._get_component('skill_manager', "Skill Manager")
-        if sm: return out(sm.execute_skill(data.get("name")), self.output_handler)
+        if not sm:
+            return
+        name = data.get("name")
+        skill = sm.get_skill(name)
+        if not skill:
+            return out(f"Skill '{name}' not found.", self.output_handler)
+        steps = skill.get("steps") or []
+        results = []
+        for i, step in enumerate(steps):
+            res = self.dispatch(step)
+            results.append(f"Step {i+1}: {res}")
+        return out("\n".join(results) if results else f"Skill '{name}' has no steps.", self.output_handler)
 
     def _handle_teach_skill(self, data):
         sm = self._get_component('skill_manager', "Skill Manager")
-        if sm: return out(sm.learn_skill(data.get("name"), data.get("goal")), self.output_handler)
+        if not sm:
+            return
+        planner = self._get_component('planner', "Planner")
+        if not planner:
+            return out("Planner is required to teach a new skill.", self.output_handler)
+        return out(sm.learn_skill(data.get("name"), data.get("goal"), planner), self.output_handler)
 
     # --- Catch-all ---
 
@@ -765,7 +800,7 @@ class ActionDispatcher:
         return msg
 
 
-def process_action(action_data: dict, components: dict, brain, output_handler=None):
+def process_action(action_data: dict, components: dict, brain, output_handler=None, record_history: bool = True):
     """
     Main entry point.
     Instantiates the dispatcher and lets it rip.
@@ -777,6 +812,6 @@ def process_action(action_data: dict, components: dict, brain, output_handler=No
     result = dispatcher.dispatch(action_data)
     
     # Log valid system results to brain history
-    if result:
+    if result and record_history:
         brain.update_history("system", str(result))
     return result

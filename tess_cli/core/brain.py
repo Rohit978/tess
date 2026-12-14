@@ -15,7 +15,6 @@ from openai import OpenAI
 
 from .config import Config
 from .logger import setup_logger
-from .memory_engine import MemoryEngine
 from .cognitive_brains import (
     ReflexBrain,
     TaskBrain,
@@ -56,7 +55,6 @@ class Brain:
         self.personality = personality
         self.history = [{"role": "system", "content": Config.get_system_prompt(personality)}]
         
-        self.memory = MemoryEngine(user_id=self.user_id)
         self.knowledge_db = knowledge_db 
         self.provider = Config.LLM_PROVIDER
         self.model = Config.LLM_MODEL
@@ -189,6 +187,13 @@ class Brain:
                     self.current_key_index += 1
                     continue
                 
+                # Model not found or deprecated
+                if "model_not_found" in err_msg or "does not exist" in err_msg or "not found" in err_msg:
+                    if self.provider == "groq" and self.model != "qwen/qwen3.8-27b":
+                        logger.warning(f"Model '{self.model}' not found on Groq. Falling back to 'qwen/qwen3.8-27b'")
+                        self.model = "qwen/qwen3.8-27b"
+                        continue
+
                 # JSON Errors
                 if "json" in err_msg and json_mode:
                     messages.append({"role": "user", "content": "Previous response was invalid JSON. Retrying."})
@@ -255,7 +260,7 @@ class Brain:
                 
                 if isinstance(facts, list):
                     from .user_profile import UserProfile
-                    profile = UserProfile()
+                    profile = UserProfile(track_session=False)
                     count = 0
                     for fact in facts:
                         if isinstance(fact, str) and len(fact.strip()) > 3:
@@ -354,7 +359,16 @@ class Brain:
             except:
                 pass
 
-            # 3. Brace-counting fallback — walks the string to find the full JSON object
+            # 3. Regex search for outer braces fallback
+            if obj is None:
+                match = re.search(r"(\{.*\})", clean, re.DOTALL)
+                if match:
+                    try:
+                        obj = json.loads(match.group(1))
+                    except:
+                        pass
+
+            # 4. Brace-counting fallback — walks the string to find the full JSON object
             if obj is None:
                 start_idx = clean.find('{')
                 if start_idx != -1:

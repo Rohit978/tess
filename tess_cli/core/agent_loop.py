@@ -18,7 +18,7 @@ class AgenticLoop:
         "gmail_op", "calendar_op", "vault_op", "memory_op", "git_op",
         "planner_op", "run_skill", "teach_skill", "coding_mode_op",
         "presentation_op", "pentest_op", "rag_op", "review_op",
-        "experimental_op", "trip_planner_op", "screencast_op",
+        "experimental_op", "trip_planner_op", "screencast_op", "irctc_op",
     }
 
     def __init__(self, brain, components, max_steps=10, max_replans=3):
@@ -192,11 +192,11 @@ class AgenticLoop:
                         continue
                     if action not in ["final_reply", "reply_op"]:
                         print_tess_action(f"Executing {action}...")
-                    process_action(response, self.components, self.brain)
+                    process_action(response, self.components, self.brain, record_history=False)
                     break
 
                 print_tess_action(f"Executing {action}...")
-                res = process_action(response, self.components, self.brain)
+                res = process_action(response, self.components, self.brain, record_history=False)
 
                 if self._result_suggests_failure(res):
                     replans += 1

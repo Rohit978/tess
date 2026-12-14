@@ -35,7 +35,7 @@ class ProfileManager:
         """
         uid = str(user_id)
         if uid in self.profiles:
-            self.profiles[uid].history = []
+            self.profiles[uid].history = self.profiles[uid].history[:1]
             logger.info(f"Reset history for user: {uid}")
             return True
         return False

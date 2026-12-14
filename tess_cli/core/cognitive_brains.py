@@ -123,7 +123,7 @@ class MemoryBrain:
         extras = []
         try:
             from .user_profile import UserProfile
-            extras.append(UserProfile().get_facts_context())
+            extras.append(UserProfile(track_session=False).get_facts_context())
         except Exception as e:
             logger.warning(f"Failed to load user profile context: {e}")
 
@@ -158,8 +158,8 @@ class MemoryBrain:
         )
 
         if summary:
-            if self.brain.memory:
-                self.brain.memory.store_memory(f"Context: {summary}")
+            if self.brain.knowledge_db:
+                self.brain.knowledge_db.store_memory(f"Context: {summary}", metadata={"type": "summary"})
             self.brain.history = [
                 self.brain.history[0],
                 {"role": "system", "content": f"[SUMMARY]\n{summary}"},
@@ -180,12 +180,74 @@ class VisionBrain:
         if not os.path.exists(image_path):
             return f"Vision Error: Screenshot file not found: {image_path}"
 
+        provider = self.brain.provider
+        model = self.brain.model
+        
+        is_vision = False
+        m_lower = model.lower()
+        if provider == "gemini":
+            is_vision = True
+        elif provider == "openai":
+            is_vision = any(x in m_lower for x in ["gpt-4o", "gpt-4-vision", "gpt-4-turbo"])
+        elif provider == "groq":
+            is_vision = "vision" in m_lower
+        elif provider == "ollama":
+            is_vision = any(x in m_lower for x in ["llava", "moondream", "vl", "vision"])
+        elif provider == "deepseek":
+            is_vision = "vl" in m_lower or "vision" in m_lower
+
+        errors = []
+
+        # Helper for Gemini fallback
+        def try_gemini_fallback():
+            gemini_key = Config.get_api_key("gemini")
+            if gemini_key:
+                logger.info("Routing vision call to Gemini fallback...")
+                try:
+                    import google.generativeai as genai
+                    genai.configure(api_key=gemini_key)
+                    gemini_client = genai.GenerativeModel("gemini-2.0-flash")
+                    try:
+                        from PIL import Image as PILImage
+                        img = PILImage.open(image_path)
+                    except ImportError:
+                        with open(image_path, "rb") as f:
+                            img = {"mime_type": "image/png", "data": f.read()}
+                    response = gemini_client.generate_content([prompt, img])
+                    return response.text
+                except Exception as gemini_err:
+                    err_str = f"Gemini fallback failed: {gemini_err}"
+                    logger.error(err_str)
+                    errors.append(err_str)
+            return None
+
+        # Determine vision model
+        vision_model = model
+        if not is_vision:
+            fallbacks = {
+                "groq": "llama-3.2-11b-vision-preview",
+                "openai": "gpt-4o-mini",
+            }
+            if provider in fallbacks:
+                vision_model = fallbacks[provider]
+                logger.info(f"Model '{model}' is not vision-capable. Routing to provider fallback '{vision_model}'.")
+            else:
+                # No provider fallback, try Gemini directly
+                res = try_gemini_fallback()
+                if res:
+                    return res
+                return f"Vision Error: Configured model '{model}' is not vision-capable and no provider fallback or Gemini credentials worked."
+
+        # If we have a vision model (or provider fallback), try to execute it
         client, err = self.brain._get_client()
         if not client:
-            return f"Vision Error: Could not init LLM client: {err}"
+            res = try_gemini_fallback()
+            if res:
+                return res
+            return f"Vision Error: Could not init LLM client: {err}. {'; '.join(errors)}"
 
         try:
-            if self.brain.provider == "gemini":
+            if provider == "gemini":
                 try:
                     from PIL import Image as PILImage
                     img = PILImage.open(image_path)
@@ -195,7 +257,7 @@ class VisionBrain:
                 response = client.generate_content([prompt, img])
                 return response.text
 
-            if self.brain.provider in ("openai", "groq", "deepseek", "ollama"):
+            if provider in ("openai", "groq", "deepseek", "ollama"):
                 with open(image_path, "rb") as f:
                     b64 = base64.b64encode(f.read()).decode("utf-8")
                 ext = Path(image_path).suffix.lower().lstrip(".")
@@ -210,17 +272,24 @@ class VisionBrain:
                     }
                 ]
                 completion = client.chat.completions.create(
-                    model=self.brain.model,
+                    model=vision_model,
                     messages=messages,
                     max_tokens=1024,
                     temperature=0.3,
                 )
                 return completion.choices[0].message.content
 
-            return f"Vision Error: Provider '{self.brain.provider}' does not support vision."
+            return f"Vision Error: Provider '{provider}' does not support vision."
         except Exception as e:
-            logger.error(f"Vision API Error: {e}")
-            return f"Vision Error: {e}"
+            err_str = f"Primary vision call failed: {e}"
+            logger.error(err_str)
+            errors.append(err_str)
+            
+            # If the provider call failed, try Gemini as last resort fallback
+            res = try_gemini_fallback()
+            if res:
+                return res
+            return f"Vision Error: {'; '.join(errors)}"
 
 
 class PlannerBrain:

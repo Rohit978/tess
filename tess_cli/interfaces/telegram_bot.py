@@ -71,6 +71,7 @@ class TessBot:
         if not self.token:
             raise ValueError("TELEGRAM_BOT_TOKEN not set in config.")
 
+        from ..core.security import SecurityEngine
         self.profile_manager = profile_manager
         self.components = {
             "launcher":       launcher,
@@ -79,17 +80,26 @@ class TessBot:
             "knowledge_db":   knowledge_db,
             "planner":        planner,
             "web_browser":    web_browser,
+            "web_search":     web_browser,
             "task_registry":  task_registry,
             "whatsapp":       whatsapp,
             "youtube_client": youtube_client,
             "executor":       executor,
             "screencast":     screencast,
+            "security":       SecurityEngine(level=Config.get_security_level()),
         }
         self.screencast = screencast
 
     # ──────────────────────────────────────────
     # Internal helpers
     # ──────────────────────────────────────────
+
+    def _is_authorized(self, update: Update) -> bool:
+        allowed_id = str(getattr(Config, "TELEGRAM_ALLOWED_USER_ID", "") or "").strip()
+        if not allowed_id:
+            return True
+        user = getattr(update, "effective_user", None)
+        return user is not None and str(user.id) == allowed_id
 
     def _brain(self, user_id: str):
         return self.profile_manager.get_brain(str(user_id))
@@ -202,6 +212,9 @@ class TessBot:
     # ──────────────────────────────────────────
 
     async def cmd_screenshot(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        if not self._is_authorized(update):
+            await self._reply(update, "⛔ Unauthorized.")
+            return
         await update.effective_chat.send_action(ChatAction.UPLOAD_PHOTO)
         try:
             import mss
@@ -230,6 +243,9 @@ class TessBot:
     # ──────────────────────────────────────────
 
     async def cmd_screencast(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        if not self._is_authorized(update):
+            await self._reply(update, "⛔ Unauthorized.")
+            return
         await self._typing(update)
         sc = self.screencast
         if not sc:
@@ -262,6 +278,9 @@ class TessBot:
     # ──────────────────────────────────────────
 
     async def cmd_run(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        if not self._is_authorized(update):
+            await self._reply(update, "⛔ Unauthorized.")
+            return
         cmd = " ".join(context.args).strip()
         if not cmd:
             await self._reply(update, "Usage: `/run <shell command>`")
@@ -282,6 +301,9 @@ class TessBot:
     # ──────────────────────────────────────────
 
     async def cmd_recall(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        if not self._is_authorized(update):
+            await self._reply(update, "⛔ Unauthorized.")
+            return
         query = " ".join(context.args).strip()
         if not query:
             await self._reply(update, "Usage: `/recall <what to remember>`")
@@ -302,10 +324,12 @@ class TessBot:
     # ──────────────────────────────────────────
 
     async def cmd_clear(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        if not self._is_authorized(update):
+            await self._reply(update, "⛔ Unauthorized.")
+            return
         user_id = str(update.effective_user.id)
         try:
-            brain = self._brain(user_id)
-            brain.clear_history()
+            self.profile_manager.reset_profile(user_id)
             await self._reply(update, "🗑️ Conversation context cleared.")
         except Exception as e:
             await self._reply(update, f"❌ Could not clear context: `{e}`")
@@ -315,6 +339,9 @@ class TessBot:
     # ──────────────────────────────────────────
 
     async def handle_message(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        if not self._is_authorized(update):
+            await self._reply(update, "⛔ Unauthorized.")
+            return
         user_id = str(update.effective_user.id)
         user_text = update.message.text
         logger.debug(f"Telegram [{user_id}]: {user_text}")
@@ -342,6 +369,9 @@ class TessBot:
     # ──────────────────────────────────────────
 
     async def handle_voice(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        if not self._is_authorized(update):
+            await self._reply(update, "⛔ Unauthorized.")
+            return
         await self._typing(update)
         status_msg = await update.effective_message.reply_text("🎙️ _Transcribing voice…_", parse_mode="Markdown")
 

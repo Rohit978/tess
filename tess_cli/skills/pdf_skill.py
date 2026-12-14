@@ -1,5 +1,8 @@
 import os
-import fitz # PyMuPDF
+try:
+    import fitz # PyMuPDF
+except ImportError:
+    fitz = None
 from ..core.logger import setup_logger
 
 logger = setup_logger("PDFSkill")
@@ -16,10 +19,29 @@ class PDFSkill:
     def __init__(self, brain=None):
         self.brain = brain
 
+    def handle_action(self, data):
+        """
+        Executes the PDF action dispatched from the orchestrator.
+        """
+        sub_action = data.get("sub_action")
+        source = data.get("source")
+        output_name = data.get("output_name")
+        
+        # Build extras dictionary containing other possible parameters
+        extras = {}
+        for key in ["pages", "search", "replace", "content"]:
+            if key in data:
+                extras[key] = data[key]
+                
+        return self.run(sub_action, source, output_name, extras)
+
     def run(self, action_type, source, output_name=None, extras=None):
         """
         Executes the PDF operation based on the action_type.
         """
+        if fitz is None:
+            return "Error: PyMuPDF (fitz) is not installed."
+        extras = extras or {}
         try:
             if action_type == "merge":
                 return self.merge(source, output_name)
@@ -39,8 +61,12 @@ class PDFSkill:
 
     def merge(self, source_paths, output_name):
         """Merges multiple PDF files into one."""
+        if fitz is None:
+            return "Error: PyMuPDF (fitz) is not installed."
+        if not source_paths:
+            return "Error: No source PDF files provided for merging."
         if isinstance(source_paths, str):
-            source_paths = [p.strip() for p in source_paths.split(",")]
+            source_paths = [p.strip() for p in source_paths.split(",") if p.strip()]
 
         valid_paths = [p for p in source_paths if os.path.exists(p)]
         if not valid_paths:
@@ -69,7 +95,9 @@ class PDFSkill:
 
     def split(self, source_path, pages, output_name):
         """Splits specific pages from a PDF into a new file."""
-        if not os.path.exists(source_path):
+        if fitz is None:
+            return "Error: PyMuPDF (fitz) is not installed."
+        if not source_path or not os.path.exists(source_path):
             return f"Error: File not found: {source_path}"
 
         if not pages:
@@ -104,7 +132,9 @@ class PDFSkill:
 
     def extract_text(self, source_path):
         """Extracts all text from a PDF."""
-        if not os.path.exists(source_path):
+        if fitz is None:
+            return "Error: PyMuPDF (fitz) is not installed."
+        if not source_path or not os.path.exists(source_path):
             return f"Error: File not found: {source_path}"
 
         doc = fitz.open(source_path)
@@ -119,7 +149,9 @@ class PDFSkill:
 
     def replace_text(self, source_path, search_text, replace_text, output_name):
         """[EXPERIMENTAL] Redacts search_text and overlays replace_text."""
-        if not os.path.exists(source_path):
+        if fitz is None:
+            return "Error: PyMuPDF (fitz) is not installed."
+        if not source_path or not os.path.exists(source_path):
             return f"Error: File not found: {source_path}"
 
         if not search_text or not replace_text:
@@ -136,14 +168,15 @@ class PDFSkill:
         
         for page in doc:
             areas = page.search_for(search_text)
+            if not areas:
+                continue
+            # 1. Redact all matches on this page before inserting replacement text
             for rect in areas:
-                # 1. Redact original (optional, prevents overlap mess)
-                page.add_redact_annot(rect, fill=(1,1,1)) # White fill
-                page.apply_redactions()
-                
-                # 2. Overlay new text
-                # Note: This is basic and doesn't match original font perfectly
-                page.insert_text(rect.bl - (0, 2), replace_text, fontsize=11, color=(0,0,0))
+                page.add_redact_annot(rect, fill=(1, 1, 1))
+            page.apply_redactions()
+            # 2. Overlay new text
+            for rect in areas:
+                page.insert_text(rect.bl - (0, 2), replace_text, fontsize=11, color=(0, 0, 0))
                 count += 1
 
         doc.save(output_path)
@@ -171,7 +204,11 @@ class PDFSkill:
             pdf.set_font("helvetica", size=12)
             
             # Multi-cell handles automatic line breaks
-            pdf.multi_cell(0, 10, txt=content.encode('latin-1', 'replace').decode('latin-1'))
+            safe_text = content.encode('latin-1', 'replace').decode('latin-1')
+            try:
+                pdf.multi_cell(0, 10, text=safe_text)
+            except TypeError:
+                pdf.multi_cell(0, 10, txt=safe_text)
             
             pdf.output(output_path)
             return f"Successfully created PDF: {output_path}"
