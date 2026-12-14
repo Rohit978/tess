@@ -64,3 +64,8 @@
 - [x] `SkillLoader` auto-loads configured MCP tools into `registry` when `load_mcp=True` (enabled in `cli.py`)
 - [x] CLI commands: `tess mcp list|add|remove`
 - [x] `tests/test_mcp_plugins.py`: **2 passed** (end-to-end stdio JSON-RPC + env isolation + CLI)
+
+## Chrome Remote Debugging (CDP Default Mode) — Completed
+- [x] `tess_cli/core/dom_controller.py`: `DOMController(prefer_cdp=True)` defaults to `connect_over_cdp("http://127.0.0.1:9222")` (or `TESS_CHROME_CDP_URL`, loopback-only), preserves user tabs on disconnect, and falls back to launching Chrome if CDP is unavailable
+- [x] `tess_cli/skills/browser_cdp_skill.py`: `BrowserCDPSkill` (`browser_cdp_op`) with SSRF guard and untrusted-data tagging
+- [x] `tests/test_browser_cdp.py`: **4 passed**
