@@ -72,7 +72,11 @@ def test_gmail_and_calendar_key_aliases():
 
     brain = DummyBrain()
     dispatcher = ActionDispatcher(
-        {"google_client": FakeGoogleClient(), "security": SecurityEngine("MEDIUM")},
+        {
+            "google_client": FakeGoogleClient(),
+            "security": SecurityEngine("MEDIUM"),
+            "confirm_fn": lambda *_: True,
+        },
         brain,
     )
     dispatcher.dispatch({"action": "gmail_op", "sub_action": "send", "to": "a@b.com", "subject": "Hi", "body": "Yo"})

@@ -1,6 +1,8 @@
+import concurrent.futures
 import os
 import subprocess
 import sys
+import time
 from .schemas import TessAction
 from .logger import setup_logger
 from .terminal_ui import C, print_tess_message, print_tess_action, print_error, print_warning
@@ -29,20 +31,24 @@ class ActionDispatcher:
     Central hub for routing TESS actions to the appropriate components.
     Refactored for dynamic dispatch to avoid boilerplate hell.
     """
-    def __init__(self, components, brain, output_handler=None, skill_registry=None):
+    def __init__(self, components, brain, output_handler=None, skill_registry=None, confirm_fn=None, action_log=None):
         self.components = components
         self.brain = brain
         self.output_handler = output_handler
         self.skill_registry = skill_registry or {}
         from .security import SecurityEngine
         from .config import Config
+        from .action_log import ActionAuditLog
         self.security = components.get("security") or SecurityEngine(level=Config.get_security_level())
+        self.confirm_fn = confirm_fn or components.get("confirm_fn")
+        self.action_log = action_log or components.get("action_log") or ActionAuditLog()
 
     def dispatch(self, action_data):
         """
         Dynamically routes the action to a handler method.
         Naming convention: _handle_{action_type}
         """
+        t0 = time.perf_counter()
         action_type = action_data.get("action")
         if not action_type:
             return out("Error: No action type specified.", self.output_handler)
@@ -54,23 +60,83 @@ class ActionDispatcher:
             action_data.setdefault("content", str(action_type))
             action_type = "reply_op"
 
-        # Central Security Gate (covers CLI, Web API, Telegram, Planner steps, and Run-Skill steps)
-        is_safe, reason = self.security.validate_action(action_data)
-        if not is_safe:
-            logger.warning(f"SecurityEngine blocked '{action_type}': {reason}")
-            return out(f"Security Error: Action '{action_type}' blocked. Reason: {reason}", self.output_handler)
+        skill = self.skill_registry.get(action_type)
 
-        # 1. Check Dynamic Skills First
-        if action_type in self.skill_registry:
-            skill = self.skill_registry[action_type]
+        # Validate plugin input schema before authorization/execution
+        if skill and hasattr(skill, "validate_input"):
+            valid, err = skill.validate_input(action_data)
+            if not valid:
+                msg = f"Validation Error in {skill.name}: {err}"
+                self.action_log.record(
+                    action_type,
+                    getattr(skill, "risk_level", "read"),
+                    "invalid",
+                    "error",
+                    params=action_data,
+                    reason=err,
+                    result_preview=msg,
+                    duration_ms=(time.perf_counter() - t0) * 1000,
+                )
+                return out(msg, self.output_handler)
+
+        # Central Security + Risk Gate (CLI, Web API, Telegram, Planner steps, Run-Skill steps)
+        approved, risk, reason = self.security.authorize_action(
+            action_data, skill=skill, confirm_fn=self.confirm_fn
+        )
+        if not approved:
+            is_safe, _ = self.security.validate_action(action_data)
+            if not is_safe:
+                logger.warning(f"SecurityEngine blocked '{action_type}': {reason}")
+                msg = f"Security Error: Action '{action_type}' blocked. Reason: {reason}"
+                self.action_log.record(
+                    action_type, risk, "blocked", "blocked",
+                    params=action_data, reason=reason, result_preview=msg,
+                    duration_ms=(time.perf_counter() - t0) * 1000,
+                )
+            else:
+                logger.info(f"Action '{action_type}' denied ({risk}): {reason}")
+                msg = f"Action Denied: '{action_type}' requires confirmation ({reason})."
+                self.action_log.record(
+                    action_type, risk, "denied", "denied",
+                    params=action_data, reason=reason, result_preview=msg,
+                    duration_ms=(time.perf_counter() - t0) * 1000,
+                )
+            return out(msg, self.output_handler)
+
+        # 1. Check Dynamic Skills First (with timeout enforcement)
+        if skill:
+            timeout = float(getattr(skill, "timeout_seconds", 30.0) or 30.0)
             try:
-                # Execute the skill plugin
-                # We pass context as full components for now, or just specific needed ones
-                context = {"components": self.components} 
-                return out(skill.execute(action_data, context), self.output_handler)
+                context = {"components": self.components}
+                executor_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+                future = executor_pool.submit(skill.execute, action_data, context)
+                try:
+                    res = future.result(timeout=timeout)
+                except concurrent.futures.TimeoutError:
+                    executor_pool.shutdown(wait=False, cancel_futures=True)
+                    msg = f"Skill Error: '{skill.name}' timed out after {timeout}s."
+                    self.action_log.record(
+                        action_type, risk, "allowed", "timeout",
+                        params=action_data, reason=f"timeout>{timeout}s", result_preview=msg,
+                        duration_ms=(time.perf_counter() - t0) * 1000,
+                    )
+                    return out(msg, self.output_handler)
+                executor_pool.shutdown(wait=False)
+                self.action_log.record(
+                    action_type, risk, "allowed", "ok",
+                    params=action_data, reason=reason, result_preview=str(res),
+                    duration_ms=(time.perf_counter() - t0) * 1000,
+                )
+                return out(res, self.output_handler)
             except Exception as e:
                 logger.error(f"Skill {skill.name} crashed: {e}", exc_info=True)
-                return out(f"Skill Error in {skill.name}: {e}", self.output_handler)
+                msg = f"Skill Error in {skill.name}: {e}"
+                self.action_log.record(
+                    action_type, risk, "allowed", "error",
+                    params=action_data, reason=str(e), result_preview=msg,
+                    duration_ms=(time.perf_counter() - t0) * 1000,
+                )
+                return out(msg, self.output_handler)
 
         # 2. Fallback to Hardcoded Handlers
         handler_name = f"_handle_{action_type}"
@@ -78,10 +144,22 @@ class ActionDispatcher:
         
         # Invoke the handler
         try:
-            return handler(action_data)
+            res = handler(action_data)
+            self.action_log.record(
+                action_type, risk, "allowed", "ok",
+                params=action_data, reason=reason, result_preview=str(res),
+                duration_ms=(time.perf_counter() - t0) * 1000,
+            )
+            return res
         except Exception as e:
             logger.error(f"Handler {handler_name} crashed: {e}", exc_info=True)
-            return out(f"System Error in {action_type}: {e}", self.output_handler)
+            msg = f"System Error in {action_type}: {e}"
+            self.action_log.record(
+                action_type, risk, "allowed", "error",
+                params=action_data, reason=str(e), result_preview=msg,
+                duration_ms=(time.perf_counter() - t0) * 1000,
+            )
+            return out(msg, self.output_handler)
 
     def _get_component(self, name, human_name=None):
         """Helper to safely retrieve components."""
@@ -809,7 +887,7 @@ class ActionDispatcher:
         return msg
 
 
-def process_action(action_data: dict, components: dict, brain, output_handler=None, record_history: bool = True):
+def process_action(action_data: dict, components: dict, brain, output_handler=None, record_history: bool = True, confirm_fn=None, action_log=None):
     """
     Main entry point.
     Instantiates the dispatcher and lets it rip.
@@ -817,7 +895,14 @@ def process_action(action_data: dict, components: dict, brain, output_handler=No
     # Extract registry from components if present
     registry = components.get("skill_registry", {})
     
-    dispatcher = ActionDispatcher(components, brain, output_handler, skill_registry=registry)
+    dispatcher = ActionDispatcher(
+        components,
+        brain,
+        output_handler,
+        skill_registry=registry,
+        confirm_fn=confirm_fn,
+        action_log=action_log,
+    )
     result = dispatcher.dispatch(action_data)
     
     # Log valid system results to brain history

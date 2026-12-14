@@ -1,6 +1,7 @@
 from .logger import setup_logger
 import re
 import os
+import sys
 
 logger = setup_logger("SecurityEngine")
 
@@ -193,6 +194,62 @@ class SecurityEngine:
              
         # Default: Safe
         return True, "Action Permitted"
+
+    def format_confirmation_prompt(self, action_dict, skill=None):
+        """Build a clear human-readable confirmation preview for write/send_delete_pay actions."""
+        if skill is not None and hasattr(skill, "describe_confirmation"):
+            return skill.describe_confirmation(action_dict)
+
+        action = str(action_dict.get("action", "unknown"))
+        sub = str(action_dict.get("sub_action", "")).strip()
+        risk = getattr(skill, "risk_level", None) or self.classify_risk(action_dict)
+        recipient = (
+            action_dict.get("to_email")
+            or action_dict.get("to")
+            or action_dict.get("contact")
+            or action_dict.get("recipient")
+        )
+        content = action_dict.get("body") or action_dict.get("message") or action_dict.get("content")
+        target = action_dict.get("path") or action_dict.get("event_id") or action_dict.get("command")
+
+        parts = [f"[{risk.upper()}] {action}" + (f"({sub})" if sub else "")]
+        if recipient:
+            parts.append(f"Recipient: {recipient}")
+        if action_dict.get("subject"):
+            parts.append(f"Subject: {action_dict.get('subject')}")
+        if content:
+            parts.append(f"Content: {content}")
+        if target and not content:
+            parts.append(f"Target: {target}")
+        return " | ".join(parts)
+
+    def authorize_action(self, action_dict, skill=None, confirm_fn=None):
+        """
+        Validate safety and enforce risk-level confirmation gates:
+          - read: automatic
+          - write: ask
+          - send_delete_pay: always ask (with exact recipient & content)
+        Returns: (approved: bool, risk_level: str, reason: str)
+        """
+        risk = getattr(skill, "risk_level", None) or self.classify_risk(action_dict)
+        is_safe, reason = self.validate_action(action_dict)
+        if not is_safe:
+            return False, risk, reason
+
+        if risk == "read":
+            return True, "read", "Auto-approved (read)"
+
+        prompt = self.format_confirmation_prompt(action_dict, skill=skill)
+        if confirm_fn is not None:
+            approved = bool(confirm_fn(prompt, risk, action_dict))
+            return approved, risk, "Approved by user" if approved else f"Denied by user ({risk})"
+
+        if sys.stdin.isatty():
+            ans = input(f"\n{prompt}\nApprove? (y/N): ").strip().lower()
+            approved = ans in ("y", "yes")
+            return approved, risk, "Approved by user" if approved else f"Denied by user ({risk})"
+
+        return False, risk, f"Confirmation required for {risk} action in non-interactive mode"
 
     def set_level(self, level):
         self.level = level.upper()
