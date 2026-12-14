@@ -10,6 +10,13 @@ from tess_cli.core.event_bus import event_bus
 from tess_cli.core.cognitive_layers import MemoryCentricCore, ProceduralLearner, CognitiveRouter
 from tess_cli.core.brain import Brain
 
+
+@pytest.fixture(autouse=True)
+def isolate_tess_home(monkeypatch, tmp_path):
+    monkeypatch.setenv("TESS_HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+
+
 class TestReflexBrain:
     """Test deterministic fast-path cognition for obvious commands."""
 
