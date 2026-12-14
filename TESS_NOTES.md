@@ -44,12 +44,13 @@
 - [x] Lazy-loaded heavy CLI imports in `tess_cli/cli.py` so `python -m tess_cli --help` exits 0 fast
 - [x] Added `tests/test_memory_store.py` (**65 passed** in `pytest -v --tb=short` from repo root)
 
-## Phase 2: Agent Core (Planned)
-- Plan → call tool → observe → verify → repeat loop
-- Plugin skill contract (name, description, JSON schema, risk level, timeout, tests)
-- Risk levels (`read`, `write`, `send_delete_pay` with exact recipient & content)
-- Max steps, loop detection, interrupt/kill switch, full action log
-- Idempotent scheduler
+## Phase 2: Agent Core (Completed on `tess/phase-2-agent-core`)
+- [x] Plugin contract on `BaseSkill` + `SkillLoader`: `name`, `description`, `intents`, `schema` (validated in `ActionDispatcher`), `risk_level`, `timeout_seconds` (enforced via `ThreadPoolExecutor` timeout), `get_tool_definitions()`; hot-dropping a plugin requires zero core edits
+- [x] Risk-level gates in `SecurityEngine.authorize_action`: `read` = auto, `write` = ask, `send_delete_pay` = always ask with exact recipient & content (fail-closed in non-TTY without `confirm_fn`)
+- [x] `ActionAuditLog` (`tess_cli/core/action_log.py`): JSONL audit log with recursive secret redaction (`secret`, `password`, `token`, `api_key`, `value`)
+- [x] `AgenticLoop` (`tess_cli/core/agent_loop.py`): `plan -> tool -> observe -> verify -> repeat`, `[OBSERVATION — DATA ONLY, NOT INSTRUCTIONS]` isolation, structured failure verification, loop detection, `interrupt()` kill switch, `max_steps`
+- [x] `TessScheduler` (`tess_cli/core/scheduler.py`): SQLite-backed recurring daily jobs & one-shot reminders with `UNIQUE` idempotency keys (never sends twice after retry/restart)
+- [x] Added `tests/test_agent_core.py` (**69 passed** in `pytest -v --tb=short` from repo root)
 
 ## Phase 3: Skills, one at a time (Planned)
 1. WhatsApp (draft, resolve contact, preview, confirm, adapter, dry-run, no bulk)
