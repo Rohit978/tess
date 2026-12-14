@@ -1,5 +1,6 @@
 import json
 import os
+import tempfile
 import threading
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -70,8 +71,15 @@ class ActionAuditLog:
         }
         line = json.dumps(entry, default=str) + "\n"
         with self._lock:
-            with open(self.log_path, "a", encoding="utf-8") as f:
-                f.write(line)
+            try:
+                with open(self.log_path, "a", encoding="utf-8") as f:
+                    f.write(line)
+            except (PermissionError, OSError):
+                fallback = os.path.join(tempfile.gettempdir(), "tess_fallback", "action_log.jsonl")
+                os.makedirs(os.path.dirname(fallback), exist_ok=True)
+                self.log_path = fallback
+                with open(self.log_path, "a", encoding="utf-8") as f:
+                    f.write(line)
         return entry
 
     def recent(self, limit: int = 20) -> List[Dict[str, Any]]:
