@@ -52,8 +52,9 @@
 - [x] `TessScheduler` (`tess_cli/core/scheduler.py`): SQLite-backed recurring daily jobs & one-shot reminders with `UNIQUE` idempotency keys (never sends twice after retry/restart)
 - [x] Added `tests/test_agent_core.py` (**69 passed** in `pytest -v --tb=short` from repo root)
 
-## Phase 3: Skills, one at a time (Planned)
-1. WhatsApp (draft, resolve contact, preview, confirm, adapter, dry-run, no bulk)
-2. Email & Calendar
-3. Reminders & Daily Briefing
-4. Files, Web Research, Coding
+## Phase 3: Skills (`tess/phase-3-skills`) — Completed
+1. [x] **WhatsApp** (`tess_cli/skills/whatsapp_skill.py`): `WhatsAppAdapter` + `DryRunWhatsAppAdapter` + `WhatsAppClientAdapter`, contact disambiguation (asks if >1 match), draft preview, `send_delete_pay` confirmation gate, dry-run mode, no bulk messaging
+2. [x] **Email & Calendar** (`tess_cli/skills/email_calendar_skill.py`): `EmailSkill` (`send_delete_pay` + draft/dry-run + `[EXTERNAL DATA]` tagging) & `CalendarSkill` (`write` + dry-run + `[EXTERNAL DATA]` tagging)
+3. [x] **Reminders & Daily Briefing** (`tess_cli/skills/briefing_skill.py`): `BriefingSkill` (`add_reminder`, `add_recurring`, `list_reminders`, `remove_reminder`, `daily_briefing` combining scheduler, calendar, emails, and `MemoryStore`)
+4. [x] **Files, Web Research, Coding** (`tess_cli/skills/workspace_skills.py`): `FilesSkill` (SecurityEngine + `[FILE DATA]`), `WebResearchSkill` (SSRF-safe `validate_public_url` + `[WEB DATA]`), `CodingSkill` (workspace-bounded `CodingTools`)
+5. [x] **Tests**: `tests/test_phase3_skills.py` (**73 passed** in `pytest -v --tb=short` from repo root)
