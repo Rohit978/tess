@@ -68,3 +68,31 @@ def test_security_engine_risk_classification_and_powershell_blocks():
     ]:
         ok, _ = sec.validate_action({"action": "execute_command", "command": bad_cmd})
         assert ok is False
+
+
+def test_windows_proactor_del_patch_suppresses_closed_loop_only(monkeypatch):
+    import sys
+    if sys.platform != "win32":
+        return
+    from asyncio.proactor_events import _ProactorBasePipeTransport
+    from tess_cli.cli import _patch_windows_proactor_del
+
+    _patch_windows_proactor_del()
+
+    class ClosedLoopTransport:
+        _sock = True
+
+        def close(self):
+            raise RuntimeError("Event loop is closed")
+
+    # Should not raise
+    _ProactorBasePipeTransport.__del__(ClosedLoopTransport())
+
+    class OtherErrorTransport:
+        _sock = True
+
+        def close(self):
+            raise RuntimeError("Different runtime error")
+
+    with pytest.raises(RuntimeError, match="Different runtime error"):
+        _ProactorBasePipeTransport.__del__(OtherErrorTransport())

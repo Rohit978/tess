@@ -15,6 +15,33 @@ sys.path.append(os.path.dirname(os.path.dirname(__file__)))
 logger = logging.getLogger("Main")
 
 
+def _patch_windows_proactor_del():
+    """Suppress CPython 3.10 Windows _ProactorBasePipeTransport.__del__ 'Event loop is closed' noise."""
+    if sys.platform != "win32":
+        return
+    try:
+        from asyncio.proactor_events import _ProactorBasePipeTransport
+        from functools import wraps
+
+        if getattr(_ProactorBasePipeTransport.__del__, "_tess_patched", False):
+            return
+
+        orig_del = _ProactorBasePipeTransport.__del__
+
+        @wraps(orig_del)
+        def _safe_del(self):
+            try:
+                orig_del(self)
+            except RuntimeError as e:
+                if "Event loop is closed" not in str(e):
+                    raise
+
+        _safe_del._tess_patched = True
+        _ProactorBasePipeTransport.__del__ = _safe_del
+    except Exception:
+        pass
+
+
 def _load_cli_dependencies():
     """Lazy-load heavy TESS components and skills so `--help` starts instantly."""
     global logger
@@ -188,6 +215,7 @@ def spawn_tess_browser():
             logger.debug(f"Failed to spawn TESS Browser Portal: {e}")
 
 def main():
+    _patch_windows_proactor_del()
     if len(sys.argv) > 1 and sys.argv[1].lower() in ["-h", "--help", "help"]:
         print(
             "TESS Terminal Pro — Usage:\n"
