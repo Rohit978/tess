@@ -2,9 +2,11 @@
 import os
 import sys
 import importlib
+import importlib.util
 import inspect
 import logging
-from ..skills.base_skill import BaseSkill
+from ..skills.base_skill import BaseSkill, VALID_RISK_LEVELS
+from .memory_store import resolve_tess_home
 
 logger = logging.getLogger("SkillLoader")
 
@@ -14,7 +16,7 @@ class SkillLoader:
     No more hardcoding imports in cli.py! 
     """
 
-    def __init__(self, brain):
+    def __init__(self, brain, user_plugins_dir=None):
         self.brain = brain
         self.registry = {}  # Map: intent -> skill_instance
         self.skills = {}    # Map: skill_name -> skill_instance
@@ -22,10 +24,10 @@ class SkillLoader:
         # Internal Skills
         self.internal_skills_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "skills")
         
-        # User Plugin Directory (~/.tess/plugins)
-        self.user_plugins_dir = os.path.join(os.path.expanduser("~"), ".tess", "plugins")
+        # User Plugin Directory ($TESS_HOME/plugins)
+        self.user_plugins_dir = user_plugins_dir or os.path.join(resolve_tess_home(), "plugins")
         if not os.path.exists(self.user_plugins_dir):
-            os.makedirs(self.user_plugins_dir)
+            os.makedirs(self.user_plugins_dir, exist_ok=True)
 
     def load_skills(self):
         """Scans the skills folder and loads all valid plugins."""
@@ -60,9 +62,13 @@ class SkillLoader:
                         module_path = f"tess_cli.skills.{module_name}"
                         module = importlib.import_module(module_path)
                     else:
-                        # User Import (direct file import or module from sys.path)
-                        # Since we added directory to sys.path, we can just import module_name
-                        module = importlib.import_module(module_name)
+                        file_path = os.path.join(directory, filename)
+                        spec_name = f"tess_user_plugin_{abs(hash(file_path))}_{module_name}"
+                        spec = importlib.util.spec_from_file_location(spec_name, file_path)
+                        if spec is None or spec.loader is None:
+                            continue
+                        module = importlib.util.module_from_spec(spec)
+                        spec.loader.exec_module(module)
                     
                     # Inspect for BaseSkill subclasses
                     for name, obj in inspect.getmembers(module):
@@ -84,7 +90,14 @@ class SkillLoader:
         return loaded_count
 
     def _register_skill(self, skill: BaseSkill):
-        """Maps intents to the skill instance."""
+        """Maps intents to the skill instance after validating plugin metadata."""
+        risk = getattr(skill, "risk_level", "read")
+        if risk not in VALID_RISK_LEVELS:
+            raise ValueError(f"Invalid risk_level '{risk}' on skill '{skill.name}'. Must be one of {VALID_RISK_LEVELS}.")
+        timeout = float(getattr(skill, "timeout_seconds", 30.0))
+        if timeout <= 0:
+            raise ValueError(f"Invalid timeout_seconds '{timeout}' on skill '{skill.name}'. Must be > 0.")
+
         self.skills[skill.name] = skill
         
         for intent in skill.intents:
@@ -92,3 +105,7 @@ class SkillLoader:
                 logger.warning(f"⚠️ Conflict! Intent '{intent}' already handled by another skill. Overwriting with {skill.name}.")
             
             self.registry[intent] = skill
+
+    def get_tool_definitions(self) -> list[dict]:
+        """Return structured tool specifications for all loaded skills."""
+        return [skill.to_tool_spec() for skill in self.skills.values()]
